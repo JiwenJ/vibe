@@ -812,7 +812,24 @@ button:focus-visible {
 }
 
 .grade-win {
-  color: #176454;
+  background: var(--mustard);
+  color: var(--ink);
+}
+
+.perfect-result {
+  border-color: #7d5410;
+  background:
+    linear-gradient(135deg, rgba(255, 244, 207, 0.96), rgba(225, 169, 44, 0.3)),
+    var(--paper-light);
+  box-shadow: 8px 8px 0 #7d5410, 16px 16px 0 rgba(225, 169, 44, 0.72);
+}
+
+.perfect-result::after {
+  position: absolute;
+  inset: 20px;
+  border: 3px double rgba(125, 84, 16, 0.52);
+  content: "";
+  pointer-events: none;
 }
 
 .grade-mixed {

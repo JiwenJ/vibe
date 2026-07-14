@@ -3,28 +3,32 @@
 import { useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import {
-  EVENTS,
+  MARK_META,
   PERSONAS,
-  STATUS_META,
+  createBoss,
+  createRun,
   personaKeyFromScores,
+  type AxisScores,
   type BossChoice,
-  type BossGrade,
-  type GameChoice,
-  type GameEvent,
+  type BossEvent,
+  type BossOutcome,
+  type MarkId,
   type PersonaKey,
-  type StatusId,
-  type TraitScores,
+  type ResolvedChoice,
+  type ResolvedEvent,
+  type TruthKind,
 } from "./game-data";
 
 type Phase = "intro" | "event" | "boss" | "result";
 
 type Outcome = {
+  truthLabel: string;
   result: string;
   tip: string;
   delta: number;
   after: number;
   notes: string[];
-  grade?: BossGrade;
+  bossOutcome?: BossOutcome;
   ending?: string;
 };
 
@@ -34,11 +38,11 @@ type HistoryItem = {
   choice: string;
   delta: number;
   after: number;
-  traits: TraitScores;
+  traits: AxisScores;
 };
 
 const INITIAL_BALANCE = 100_000;
-const INITIAL_TRAITS: TraitScores = { trust: 0, evidence: 0, risk: 0 };
+const INITIAL_SCORES: AxisScores = { evidence: 0, social: 0, observe: 0 };
 
 const moneyFormatter = new Intl.NumberFormat("zh-CN", {
   maximumFractionDigits: 0,
@@ -53,121 +57,88 @@ function signedMoney(value: number) {
   return `${value > 0 ? "+" : "−"}${money(Math.abs(value))}`;
 }
 
-function shuffle<T>(items: T[]) {
-  const copy = [...items];
-  for (let index = copy.length - 1; index > 0; index -= 1) {
-    const next = Math.floor(Math.random() * (index + 1));
-    [copy[index], copy[next]] = [copy[next], copy[index]];
-  }
-  return copy;
-}
-
-function applyStatusModifiers(choice: GameChoice, statuses: StatusId[]) {
-  let delta = choice.delta;
-  const notes: string[] = [];
-
-  if (statuses.includes("greed") && choice.traits.risk > 0) {
-    delta = Math.round(delta * (delta < 0 ? 1.25 : 1.35));
-    notes.push("受「占便宜上瘾」影响，本次高风险结果被放大。 ");
-  }
-
-  if (statuses.includes("cautious") && choice.traits.trust < 0) {
-    delta -= 800;
-    notes.push("受「草木皆兵」影响，你为过度防御付出了一点机会成本。 ");
-  }
-
-  if (statuses.includes("overheated") && choice.traits.evidence > 0) {
-    delta -= 700;
-    notes.push("受「脑子过热」影响，本次核验额外消耗了精力折算金。 ");
-  }
-
-  if (statuses.includes("familyWatch") && choice.traits.trust > 0 && delta < 0) {
-    delta = Math.round(delta * 0.8);
-    notes.push("家族群及时弹出提醒，替你拦下了 20% 的损失。 ");
-  }
-
-  return { delta, notes };
-}
-
 function axisWidth(score: number) {
   return `${Math.min(92, Math.max(8, 50 + score * 7))}%`;
 }
 
-function settleBalance({
-  balance,
-  delta,
-  isBoss,
-  rescueUsed,
-}: {
-  balance: number;
-  delta: number;
-  isBoss: boolean;
-  rescueUsed: boolean;
-}) {
-  const rawBalance = balance + delta;
+function markNarrative(mark: MarkId, truthKind: TruthKind | "boss") {
+  const genuine = truthKind === "genuine";
 
-  if (!isBoss && rawBalance <= 0 && !rescueUsed) {
-    return {
-      balance: 20_000,
-      rescued: true,
-      bankruptcyIncrement: 1,
-      potentialLoss: 0,
-      notes: ["妈妈紧急转来 ¥20,000。你获得永久状态「家族群重点保护对象」。"],
-    };
-  }
-
-  if (rawBalance <= 0) {
-    return {
-      balance: 0,
-      rescued: false,
-      bankruptcyIncrement: balance > 0 ? 1 : 0,
-      potentialLoss: Math.max(0, Math.abs(rawBalance)),
-      notes: ["余额已经归零，超出的损失被记入「潜在负债」，但你仍会被送进第 7 天。 "],
-    };
-  }
-
-  return {
-    balance: rawBalance,
-    rescued: false,
-    bankruptcyIncrement: 0,
-    potentialLoss: 0,
-    notes: [] as string[],
+  const copy: Record<MarkId, [string, string]> = {
+    infoLeak: [
+      "这次对方核对得出更多与你有关的细节，准确得让人很难只凭来电内容下判断。",
+      "这次对方顺口说出更多与你有关的细节，整段话因此显得格外像真的。",
+    ],
+    socialAudit: [
+      "你熟悉的求证渠道很快给出一条旁证，不过最终决定仍得由你自己做。",
+      "你习惯找人求证，对方似乎也准备好了能在群聊里站得住脚的说法。",
+    ],
+    cautious: [
+      "前几天留下的警觉，让每一个看似正常的细节也多了一层可疑的影子。",
+      "前几天留下的警觉正在提醒你：越像真的，越值得慢半拍。",
+    ],
+    deviceExposed: [
+      "设备里残留的弹窗和提醒混在一起，让这次联系显得比原本更嘈杂。",
+      "设备上的异常提醒又亮了一次，对方的话恰好能解释它，巧得让人不安。",
+    ],
   };
+
+  return copy[mark][genuine ? 0 : 1];
+}
+
+function sceneWithMarks(
+  scene: string,
+  marks: MarkId[],
+  truthKind: TruthKind | "boss",
+) {
+  if (marks.length === 0) return scene;
+  return `${scene} ${marks.map((mark) => markNarrative(mark, truthKind)).join(" ")}`;
 }
 
 export default function Home() {
   const [phase, setPhase] = useState<Phase>("intro");
-  const [deck, setDeck] = useState<GameEvent[]>([]);
+  const [deck, setDeck] = useState<ResolvedEvent[]>([]);
+  const [golden, setGolden] = useState(false);
   const [eventIndex, setEventIndex] = useState(0);
   const [balance, setBalance] = useState(INITIAL_BALANCE);
-  const [traits, setTraits] = useState<TraitScores>(INITIAL_TRAITS);
-  const [statuses, setStatuses] = useState<StatusId[]>([]);
+  const [scores, setScores] = useState<AxisScores>(INITIAL_SCORES);
+  const [marks, setMarks] = useState<MarkId[]>([]);
+  const [sceneMarks, setSceneMarks] = useState<MarkId[]>([]);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
-  const [rescueUsed, setRescueUsed] = useState(false);
-  const [bankruptcyCount, setBankruptcyCount] = useState(0);
-  const [potentialLoss, setPotentialLoss] = useState(0);
+  const [grossLoss, setGrossLoss] = useState(0);
+  const [falsePositives, setFalsePositives] = useState(0);
   const [lockedPersona, setLockedPersona] = useState<PersonaKey | null>(null);
+  const [boss, setBoss] = useState<BossEvent | null>(null);
+  const [bossOutcome, setBossOutcome] = useState<BossOutcome | null>(null);
   const [bossResult, setBossResult] = useState<Outcome | null>(null);
   const [copied, setCopied] = useState(false);
   const choiceLock = useRef(false);
 
   const currentEvent = deck[eventIndex];
   const persona = lockedPersona ? PERSONAS[lockedPersona] : null;
-  const currentScenario = phase === "boss" ? persona?.boss : currentEvent;
+  const currentScenario = phase === "boss" ? boss : currentEvent;
   const day = phase === "boss" || phase === "result" ? 7 : eventIndex + 1;
+  const reachedBoss = Boolean(boss);
+  const perfect = Boolean(
+    golden &&
+      reachedBoss &&
+      bossOutcome === "counter" &&
+      grossLoss === 0 &&
+      falsePositives === 0,
+  );
 
   const mostDefiningChoices = useMemo(
     () =>
       [...history]
         .sort(
           (left, right) =>
-            Math.abs(right.traits.trust) +
-              Math.abs(right.traits.evidence) +
-              Math.abs(right.traits.risk) -
-            (Math.abs(left.traits.trust) +
-              Math.abs(left.traits.evidence) +
-              Math.abs(left.traits.risk)),
+            Math.abs(right.traits.evidence) +
+              Math.abs(right.traits.social) +
+              Math.abs(right.traits.observe) -
+            (Math.abs(left.traits.evidence) +
+              Math.abs(left.traits.social) +
+              Math.abs(left.traits.observe)),
         )
         .slice(0, 2),
     [history],
@@ -178,17 +149,21 @@ export default function Home() {
   }
 
   function startGame() {
-    setDeck(shuffle(EVENTS).slice(0, 6));
+    const run = createRun();
+    setDeck(run.events.slice(0, 6));
+    setGolden(run.golden);
     setEventIndex(0);
     setBalance(INITIAL_BALANCE);
-    setTraits(INITIAL_TRAITS);
-    setStatuses([]);
+    setScores(INITIAL_SCORES);
+    setMarks([]);
+    setSceneMarks([]);
     setOutcome(null);
     setHistory([]);
-    setRescueUsed(false);
-    setBankruptcyCount(0);
-    setPotentialLoss(0);
+    setGrossLoss(0);
+    setFalsePositives(0);
     setLockedPersona(null);
+    setBoss(null);
+    setBossOutcome(null);
     setBossResult(null);
     setCopied(false);
     choiceLock.current = false;
@@ -196,88 +171,101 @@ export default function Home() {
     scrollHome();
   }
 
-  function choose(choice: GameChoice | BossChoice) {
+  function choose(choice: ResolvedChoice | BossChoice) {
     if (choiceLock.current || outcome || !currentScenario) return;
     choiceLock.current = true;
 
     const isBoss = phase === "boss";
-    const modified = applyStatusModifiers(choice, statuses);
-    const settlement = settleBalance({
-      balance,
-      delta: modified.delta,
-      isBoss,
-      rescueUsed,
-    });
-    const statusAfterChoice = choice.addStatus
-      ? Array.from(new Set([...statuses, choice.addStatus]))
-      : statuses;
-    const nextStatuses = settlement.rescued
-      ? Array.from(new Set([...statusAfterChoice, "familyWatch" as StatusId]))
-      : statusAfterChoice;
-
-    if (settlement.rescued) {
-      setRescueUsed(true);
-    }
-    if (settlement.bankruptcyIncrement > 0) {
-      setBankruptcyCount((count) => count + settlement.bankruptcyIncrement);
-    }
-    if (settlement.potentialLoss > 0) {
-      setPotentialLoss((value) => value + settlement.potentialLoss);
-    }
-
-    setBalance(settlement.balance);
-    setStatuses(nextStatuses);
-
-    const nextOutcome: Outcome = {
-      result: choice.result,
-      tip: choice.tip,
-      delta: modified.delta,
-      after: settlement.balance,
-      notes: [...modified.notes, ...settlement.notes],
-      ...(isBoss && "grade" in choice
-        ? { grade: choice.grade, ending: choice.ending }
-        : {}),
-    };
+    const nextBalance = Math.max(0, balance + choice.delta);
+    const notes: string[] = [];
+    setBalance(nextBalance);
 
     if (isBoss) {
-      setBossResult(nextOutcome);
-    } else {
-      const nextTraits = {
-        trust: traits.trust + choice.traits.trust,
-        evidence: traits.evidence + choice.traits.evidence,
-        risk: traits.risk + choice.traits.risk,
+      const selected = choice as BossChoice;
+      const nextOutcome: Outcome = {
+        truthLabel: boss?.truthLabel ?? "真相揭晓 · 这是专属骗局",
+        result: selected.result,
+        tip: selected.tip,
+        delta: selected.delta,
+        after: nextBalance,
+        notes,
+        bossOutcome: selected.bossOutcome,
+        ending: selected.ending,
       };
-      setTraits(nextTraits);
-      setHistory((items) => [
-        ...items,
-        {
-          day: eventIndex + 1,
-          title: currentScenario.title,
-          choice: choice.label,
-          delta: modified.delta,
-          after: settlement.balance,
-          traits: choice.traits,
-        },
-      ]);
+      setBossOutcome(selected.bossOutcome);
+      setBossResult(nextOutcome);
+      setOutcome(nextOutcome);
+      return;
+    }
 
-      if (eventIndex === 5) {
-        setLockedPersona(personaKeyFromScores(nextTraits));
+    if (!currentEvent) {
+      choiceLock.current = false;
+      return;
+    }
+
+    const selected = choice as ResolvedChoice;
+    const nextScores: AxisScores = {
+      evidence: scores.evidence + selected.traits.evidence,
+      social: scores.social + selected.traits.social,
+      observe: scores.observe + selected.traits.observe,
+    };
+    const nextFalsePositives = falsePositives + (selected.falsePositive ? 1 : 0);
+    const nextGrossLoss = grossLoss + (selected.delta < 0 ? Math.abs(selected.delta) : 0);
+    let nextMarks = marks;
+
+    if (selected.mark && !marks.includes(selected.mark) && marks.length < 2) {
+      nextMarks = [...marks, selected.mark];
+      const meta = MARK_META[selected.mark];
+      notes.push(`获得本局印记「${meta.name}」：${meta.description}`);
+    }
+
+    setScores(nextScores);
+    setFalsePositives(nextFalsePositives);
+    setGrossLoss(nextGrossLoss);
+    setMarks(nextMarks);
+    setHistory((items) => [
+      ...items,
+      {
+        day: eventIndex + 1,
+        title: currentEvent.title,
+        choice: selected.label,
+        delta: selected.delta,
+        after: nextBalance,
+        traits: selected.traits,
+      },
+    ]);
+
+    if (nextBalance <= 0 || eventIndex === 5) {
+      const personaKey = personaKeyFromScores(nextScores, selected.traits);
+      setLockedPersona(personaKey);
+      if (nextBalance > 0 && eventIndex === 5) {
+        setBoss(createBoss(personaKey));
       }
     }
 
-    setOutcome(nextOutcome);
+    setOutcome({
+      truthLabel: currentEvent.truthLabel,
+      result: selected.result,
+      tip: selected.tip,
+      delta: selected.delta,
+      after: nextBalance,
+      notes,
+    });
   }
 
   function continueRun() {
     if (!outcome) return;
+    const bankrupt = outcome.after <= 0;
     setOutcome(null);
     choiceLock.current = false;
 
-    if (phase === "boss") {
+    if (phase === "boss" || bankrupt) {
       setPhase("result");
     } else if (eventIndex === 5) {
+      setSceneMarks(marks);
       setPhase("boss");
     } else {
+      setSceneMarks(marks);
       setEventIndex((index) => index + 1);
     }
 
@@ -285,8 +273,10 @@ export default function Home() {
   }
 
   async function copyResult() {
-    if (!persona || !bossResult) return;
-    const text = `我的反诈人格是「${persona.name}」：${persona.quote}\n最终余额 ${money(balance)}，Boss 结局：${bossResult.ending}。\n《完蛋！我被骗子包围了！》`;
+    if (!persona) return;
+    const bossLine = reachedBoss ? "我撑到了第 7 天专属 Boss" : "我未能撑到第 7 天";
+    const perfectLine = perfect ? "，并解锁了隐藏的「零损完美人格」" : "";
+    const text = `我的反诈人格是「${persona.name}」：${persona.quote}\n最终余额 ${money(balance)}，${bossLine}${perfectLine}。\n《完蛋！我被骗子包围了！》`;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -301,7 +291,7 @@ export default function Home() {
         <div className="paper-grain" aria-hidden="true" />
         <div className="intro-grid">
           <div className="poster-frame" aria-hidden="true">
-            <Image src="/cover.png" alt="" width={1080} height={1440} priority />
+            <Image src="/cover.png" alt="" width={1080} height={1440} priority unoptimized />
             <span className="poster-tape poster-tape-one" />
             <span className="poster-tape poster-tape-two" />
           </div>
@@ -313,12 +303,12 @@ export default function Home() {
               <span>我被骗子包围了！</span>
             </h1>
             <p className="lead">
-              带着 <strong>10 万元</strong>活过 7 天。前六天你认识自己，第七天骗子开始认识你。
+              带着 <strong>10 万元</strong>穿过 6 个真假难辨事件。第 7 天，骗子会针对你暴露出的性格找上门。
             </p>
 
             <div className="warning-strip">
               <span>⚠</span>
-              <p>这里没有标准答案。核验要花时间，拒绝会伤人情，相信可能让你一夜返贫。</p>
+              <p>事件真假与线索在选择前已经生成；余额只在发生真实资金流动时变化。</p>
             </div>
 
             <button className="primary-cta" type="button" onClick={startGame}>
@@ -329,7 +319,7 @@ export default function Home() {
             <div className="rules-grid" aria-label="游戏规则">
               <div>
                 <b>01</b>
-                <span>6 个随机骗局</span>
+                <span>6 个真假难辨事件</span>
               </div>
               <div>
                 <b>02</b>
@@ -348,20 +338,16 @@ export default function Home() {
     );
   }
 
-  if (phase === "result" && persona && bossResult) {
-    const gradeText = {
-      win: "反杀成功",
-      mixed: "惊险止损",
-      lose: "防线失守",
-    }[bossResult.grade ?? "mixed"];
+  if (phase === "result" && persona) {
+    const lastDay = reachedBoss ? 7 : Math.max(1, history.length);
 
     return (
       <main className="game-shell result-shell">
         <div className="paper-grain" aria-hidden="true" />
-        <section className="result-card">
+        <section className={`result-card ${perfect ? "perfect-result" : ""}`}>
           <header className="result-header">
             <p className="eyebrow">你的反诈人格鉴定书</p>
-            <span className={`grade-stamp grade-${bossResult.grade ?? "mixed"}`}>{gradeText}</span>
+            {perfect && <span className="grade-stamp grade-win">零损完美人格</span>}
             <p className="persona-code">ANTI-SCAM TYPE · {persona.key}</p>
             <h1>{persona.name}</h1>
             <p className="persona-title">“{persona.title}”</p>
@@ -375,24 +361,32 @@ export default function Home() {
               <p>{persona.strength}</p>
             </div>
             <div className="report-block blind-block">
-              <span>致命盲区</span>
+              <span>情境盲区</span>
               <p>{persona.blindSpot}</p>
             </div>
           </div>
 
           <section className="axis-report" aria-label="人格维度">
-            <AxisRow left="默认怀疑" right="默认信任" value={axisWidth(traits.trust)} />
-            <AxisRow left="直觉判断" right="证据核验" value={axisWidth(traits.evidence)} />
-            <AxisRow left="规避风险" right="愿意博弈" value={axisWidth(traits.risk)} />
+            <AxisRow left="凭感觉" right="看证据" value={axisWidth(scores.evidence)} />
+            <AxisRow left="自己查" right="找人问" value={axisWidth(scores.social)} />
+            <AxisRow left="立即切断" right="继续观察" value={axisWidth(scores.observe)} />
           </section>
 
           <section className="boss-verdict">
             <div className="boss-icon">☎</div>
-            <div>
-              <span>第 7 天 · 专属 Boss 结局</span>
-              <h2>{bossResult.ending}</h2>
-              <p>{bossResult.result}</p>
-            </div>
+            {bossResult ? (
+              <div>
+                <span>第 7 天 · 专属 Boss 判词</span>
+                <h2>{bossResult.ending}</h2>
+                <p>{bossResult.result}</p>
+              </div>
+            ) : (
+              <div>
+                <span>本局生存记录</span>
+                <h2>未能撑到第 7 天</h2>
+                <p>余额在第 {lastDay} 天归零，本局立即结束；人格仍依据已经完成的选择生成。</p>
+              </div>
+            )}
           </section>
 
           <div className="survival-stats">
@@ -401,18 +395,18 @@ export default function Home() {
               <b>{money(balance)}</b>
             </div>
             <div>
-              <span>破产次数</span>
-              <b>{bankruptcyCount}</b>
+              <span>走到第几天</span>
+              <b>第 {lastDay} 天</b>
             </div>
             <div>
-              <span>潜在负债</span>
-              <b>{money(potentialLoss)}</b>
+              <span>真实事件误拒</span>
+              <b>{falsePositives} 次</b>
             </div>
           </div>
 
           {mostDefiningChoices.length > 0 && (
             <section className="evidence-list">
-              <h2>鉴定依据，不是瞎贴标签</h2>
+              <h2>人格来自这些选择</h2>
               {mostDefiningChoices.map((item) => (
                 <div key={`${item.day}-${item.title}`}>
                   <span>DAY {item.day}</span>
@@ -424,11 +418,11 @@ export default function Home() {
             </section>
           )}
 
-          {statuses.length > 0 && (
-            <div className="final-statuses">
-              {statuses.map((status) => (
-                <span key={status} title={STATUS_META[status].description}>
-                  {STATUS_META[status].icon} {STATUS_META[status].name}
+          {marks.length > 0 && (
+            <div className="final-statuses" aria-label="本局印记">
+              {marks.map((mark) => (
+                <span key={mark} title={MARK_META[mark].description}>
+                  {MARK_META[mark].icon} {MARK_META[mark].name}
                 </span>
               ))}
             </div>
@@ -439,7 +433,7 @@ export default function Home() {
               {copied ? "已复制人格报告 ✓" : "复制人格报告"}
             </button>
             <button type="button" className="secondary-button" onClick={startGame}>
-              再被骗一次
+              再来一局
             </button>
           </div>
         </section>
@@ -451,6 +445,11 @@ export default function Home() {
 
   const choices = currentScenario.choices;
   const isBoss = phase === "boss";
+  const scene = sceneWithMarks(
+    currentScenario.scene,
+    sceneMarks,
+    isBoss ? "boss" : (currentEvent?.truthKind ?? "boss"),
+  );
 
   return (
     <main className="game-shell play-shell">
@@ -480,7 +479,6 @@ export default function Home() {
         <div className="health-track">
           <span style={{ width: `${Math.min(100, Math.max(0, (balance / INITIAL_BALANCE) * 100))}%` }} />
         </div>
-        {potentialLoss > 0 && <small>另有潜在负债 {money(potentialLoss)}</small>}
       </section>
 
       <div className="play-grid">
@@ -488,7 +486,7 @@ export default function Home() {
           {isBoss && (
             <div className="boss-alert">
               <b>WARNING</b>
-              <span>它是根据你前 6 天的弱点来的</span>
+              <span>它是根据你前 6 天的选择来的</span>
             </div>
           )}
 
@@ -502,14 +500,14 @@ export default function Home() {
           </div>
 
           <h2>{currentScenario.title}</h2>
-          <p className="scene-copy">{currentScenario.scene}</p>
+          <p className="scene-copy">{scene}</p>
 
           <div className="choice-list" aria-label="请选择你的应对方式">
             {choices.map((choice, index) => (
               <button
                 type="button"
                 className="choice-button"
-                key={choice.label}
+                key={choice.id}
                 onClick={() => choose(choice)}
                 disabled={Boolean(outcome)}
                 aria-label={`${choice.label}：${choice.hint}`}
@@ -525,14 +523,17 @@ export default function Home() {
           </div>
 
           {outcome && (
-            <div className={`outcome-panel ${outcome.grade ? `outcome-${outcome.grade}` : ""}`} aria-live="polite">
+            <div className="outcome-panel" aria-live="polite">
               <div className="outcome-topline">
-                <span>{outcome.delta >= 0 ? "本次进账" : "本次影响"}</span>
+                <span>{outcome.truthLabel}</span>
                 <strong className={outcome.delta >= 0 ? "money-up" : "money-down"}>
                   {signedMoney(outcome.delta)}
                 </strong>
               </div>
               <p className="outcome-story">{outcome.result}</p>
+              <p className="modifier-note">
+                真实资金变化：{signedMoney(outcome.delta)}，当前余额 {money(outcome.after)}。
+              </p>
               {outcome.notes.map((note) => (
                 <p className="modifier-note" key={note}>{note}</p>
               ))}
@@ -541,25 +542,31 @@ export default function Home() {
                 <p>{outcome.tip}</p>
               </div>
               <button type="button" className="continue-button" onClick={continueRun}>
-                {isBoss ? "查看我的反诈人格" : eventIndex === 5 ? "接听专属 Boss" : "进入下一天"} →
+                {outcome.after <= 0
+                  ? "查看我的反诈人格"
+                  : isBoss
+                    ? "查看我的反诈人格"
+                    : eventIndex === 5
+                      ? "接听专属 Boss"
+                      : "进入下一天"} →
               </button>
             </div>
           )}
         </section>
 
         <aside className="run-panel">
-          <div className="run-stamp">RUN #{String(history.length + 1).padStart(2, "0")}</div>
-          <h2>本局状态</h2>
-          {statuses.length === 0 ? (
-            <p className="empty-status">你暂时还是一个朴素、完整、没有后遗症的人。</p>
+          <div className="run-stamp">DAY #{String(day).padStart(2, "0")}</div>
+          <h2>本局印记</h2>
+          {marks.length === 0 ? (
+            <p className="empty-status">目前还没有哪段经历跟着你进入下一天。</p>
           ) : (
             <div className="status-list" aria-live="polite">
-              {statuses.map((status) => (
-                <div className="status-item" key={status}>
-                  <span>{STATUS_META[status].icon}</span>
+              {marks.map((mark) => (
+                <div className="status-item" key={mark}>
+                  <span>{MARK_META[mark].icon}</span>
                   <div>
-                    <b>{STATUS_META[status].name}</b>
-                    <small>{STATUS_META[status].description}</small>
+                    <b>{MARK_META[mark].name}</b>
+                    <small>{MARK_META[mark].description}</small>
                   </div>
                 </div>
               ))}
@@ -568,7 +575,7 @@ export default function Home() {
 
           <div className="run-rule">
             <b>生存守则</b>
-            <p>别急着找正确答案。骗子最爱利用的，往往是你最引以为傲的品质。</p>
+            <p>没有永远安全的按钮。线索只帮助你判断，不替你保证结果。</p>
           </div>
         </aside>
       </div>
