@@ -68,6 +68,7 @@ type SimulatedBossRun = BossGenerationSnapshot & {
 const INITIAL_BALANCE = 100_000;
 const INITIAL_SCORES: AxisScores = { evidence: 0, social: 0, observe: 0 };
 const GAME_BRAND = "孤注一掷";
+const DEV_SHORTCUTS_ENABLED = false;
 
 const moneyFormatter = new Intl.NumberFormat("zh-CN", {
   maximumFractionDigits: 0,
@@ -221,6 +222,7 @@ export default function Home() {
   const [bossLoading, setBossLoading] = useState(false);
   const [bossError, setBossError] = useState<string | null>(null);
   const [bossFastPreview, setBossFastPreview] = useState(false);
+  const [bossRetryReady, setBossRetryReady] = useState(false);
   const [bossOutcome, setBossOutcome] = useState<BossOutcome | null>(null);
   const [bossResult, setBossResult] = useState<Outcome | null>(null);
   const [copied, setCopied] = useState(false);
@@ -280,12 +282,13 @@ export default function Home() {
     if (phase !== "event" || currentEvent?.sceneType !== "chat" || outcome) return;
 
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      setWechatStage(4);
-      return;
+      const stageTimer = window.setTimeout(() => setWechatStage(4), 0);
+      return () => window.clearTimeout(stageTimer);
     }
 
-    setWechatStage(0);
-  }, [currentEvent?.id, eventIndex, outcome, phase]);
+    const stageTimer = window.setTimeout(() => setWechatStage(0), 0);
+    return () => window.clearTimeout(stageTimer);
+  }, [currentEvent?.id, currentEvent?.sceneType, eventIndex, outcome, phase]);
 
   function scrollHome() {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -309,6 +312,7 @@ export default function Home() {
     setBossLoading(false);
     setBossError(null);
     setBossFastPreview(false);
+    setBossRetryReady(false);
     setBossOutcome(null);
     setBossResult(null);
     setCopied(false);
@@ -371,6 +375,7 @@ export default function Home() {
     setBossLoading(false);
     setBossError(null);
     setBossFastPreview(false);
+    setBossRetryReady(false);
     setBossOutcome(null);
     setBossResult(null);
     setCopied(false);
@@ -458,6 +463,7 @@ export default function Home() {
       };
       bossGenerationSnapshot.current = snapshot;
       bossGenerationPersona.current = personaKey;
+      setBossRetryReady(true);
       setBossFastPreview(true);
       void generateAiBoss(personaKey, snapshot, true);
     }
@@ -468,6 +474,9 @@ export default function Home() {
 
     if (nextBalance <= 0 && eventIndex === 6) {
       bossGenerationId.current += 1;
+      bossGenerationSnapshot.current = null;
+      bossGenerationPersona.current = null;
+      setBossRetryReady(false);
       setBoss(null);
       setBossLoading(false);
       setBossError(null);
@@ -492,11 +501,13 @@ export default function Home() {
     if (!requestedPersona || !run) {
       setBossError("终局准备尚未完成，请重新开始本局。");
       setBossLoading(false);
+      setBossRetryReady(false);
       return;
     }
 
     bossGenerationPersona.current = requestedPersona;
     bossGenerationSnapshot.current = run;
+    setBossRetryReady(true);
     const generationId = bossGenerationId.current + 1;
     bossGenerationId.current = generationId;
     setBoss(null);
@@ -566,6 +577,7 @@ export default function Home() {
       setBossResult(null);
       setBossError(null);
       setBossFastPreview(true);
+      setBossRetryReady(true);
       setCopied(false);
       choiceLock.current = false;
       bossGenerationSnapshot.current = simulated.bossSnapshot;
@@ -574,6 +586,7 @@ export default function Home() {
       void generateAiBoss(simulated.bossPersonaKey, simulated.bossSnapshot, true);
       scrollHome();
     } catch (error) {
+      setBossRetryReady(false);
       setBossError(error instanceof Error ? error.message : "随机对局生成失败，请重试。");
       setPhase("boss");
       scrollHome();
@@ -595,6 +608,7 @@ export default function Home() {
       if (!boss && !bossLoading && bossGenerationPersona.current && bossGenerationSnapshot.current) {
         void generateAiBoss(undefined, undefined, true);
       } else if (!bossGenerationPersona.current || !bossGenerationSnapshot.current) {
+        setBossRetryReady(false);
         setBossError("终局准备尚未完成，请重新开始本局。");
       }
     } else {
@@ -662,30 +676,33 @@ export default function Home() {
           </section>
         </div>
 
-        {/* 调试用快捷跳转按钮暂时停用；保留代码，便于开发阶段按需恢复。
-        <div className="intro-shortcut-buttons" aria-label="封面快捷入口">
-          <button
-            className="intro-shortcut-button day-five-shortcut-button"
-            type="button"
-            onClick={skipToFifthQuestion}
-            aria-label="直达第五题视频题"
-            title="直达第五题视频题"
-          >
-            <span aria-hidden="true">↠</span>
-            <small>DAY 5</small>
-          </button>
-          <button
-            className="intro-shortcut-button boss-shortcut-button"
-            type="button"
-            onClick={skipToAiBoss}
-            aria-label="随机跑完前七天，直达第八天专属 Boss"
-            title="随机跑完前七天，直达第八天专属 Boss"
-          >
-            <span aria-hidden="true">»»</span>
-            <small>DAY 8</small>
-          </button>
-        </div>
-        */}
+        {DEV_SHORTCUTS_ENABLED && IOS_DEVICE_PRESET.homeApps.length > 0 && (
+          <>
+            {/* 调试用快捷跳转按钮暂时停用；保留代码，便于开发阶段按需恢复。 */}
+            <div className="intro-shortcut-buttons" aria-label="封面快捷入口">
+              <button
+                className="intro-shortcut-button day-five-shortcut-button"
+                type="button"
+                onClick={skipToFifthQuestion}
+                aria-label="直达第五题视频题"
+                title="直达第五题视频题"
+              >
+                <span aria-hidden="true">↠</span>
+                <small>DAY 5</small>
+              </button>
+              <button
+                className="intro-shortcut-button boss-shortcut-button"
+                type="button"
+                onClick={skipToAiBoss}
+                aria-label="随机跑完前七天，直达第八天专属 Boss"
+                title="随机跑完前七天，直达第八天专属 Boss"
+              >
+                <span aria-hidden="true">»»</span>
+                <small>DAY 8</small>
+              </button>
+            </div>
+          </>
+        )}
       </main>
     );
   }
@@ -827,7 +844,7 @@ export default function Home() {
                 type="button"
                 className="primary-cta compact"
                 onClick={() => void generateAiBoss(undefined, undefined, bossFastPreview)}
-                disabled={!bossGenerationPersona.current || !bossGenerationSnapshot.current}
+                disabled={!bossRetryReady}
               >
                 重新生成专属 Boss
               </button>
@@ -1088,6 +1105,7 @@ function VideoCallScene({
       ringtone.pause();
       ringtone.currentTime = 0;
       ringtoneRef.current = null;
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- On teardown, pause whichever video node is currently mounted.
       videoRef.current?.pause();
     };
   }, []);
@@ -1392,13 +1410,13 @@ function StreamedChatText({
 
   useEffect(() => {
     if (instant) {
-      setVisibleLength(text.length);
-      return;
+      const resetTimer = window.setTimeout(() => setVisibleLength(text.length), 0);
+      return () => window.clearTimeout(resetTimer);
     }
 
     if (!active) {
-      setVisibleLength(0);
-      return;
+      const resetTimer = window.setTimeout(() => setVisibleLength(0), 0);
+      return () => window.clearTimeout(resetTimer);
     }
 
     let index = 0;
@@ -1975,6 +1993,11 @@ const IOS_DOCK_APPS = [
   { id: "music", label: "音乐", glyph: "♫" },
 ] as const;
 
+const IOS_DEVICE_PRESET = {
+  homeApps: IOS_HOME_APPS,
+  dockApps: IOS_DOCK_APPS,
+} as const;
+
 function VoiceCallScene({
   event,
   choices,
@@ -2044,7 +2067,8 @@ function VoiceCallScene({
       sequenceId.current += 1;
       voiceFinished.current = true;
       stopDialogueSync();
-      stopDialogueAudio();
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- On teardown, pause whichever audio node is currently mounted.
+      dialogueAudioRef.current?.pause();
     };
   }, []);
 
