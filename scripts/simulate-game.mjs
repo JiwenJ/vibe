@@ -6,13 +6,13 @@ const DEFAULT_RUNS = 100_000;
 const DEFAULT_SEED = "anti-fraud-roguelike-v1";
 const INITIAL_BALANCE = 100_000;
 const DAYS_PER_RUN = 7;
-const RUN_SCENE_TYPES = new Set(["choice", "video", "audio", "chat", "sms"]);
+const RUN_SCENE_TYPES = new Set(["choice", "video", "audio", "chat", "sms", "email"]);
 const RUN_SCENE_SEQUENCE = Object.freeze([
-  "video",
+  "email",
   "sms",
   "chat",
   "audio",
-  "choice",
+  "video",
   "choice",
   "video",
 ]);
@@ -132,13 +132,13 @@ function validateRun(run, runIndex) {
   assert.deepEqual(
     run.events.map((event) => event?.sceneType),
     RUN_SCENE_SEQUENCE,
-    `${prefix}: days 1-7 must follow the fixed video/sms/chat/audio/choice/choice/video sequence`,
+    `${prefix}: days 1-7 must follow the fixed email/sms/chat/audio/video/choice/video sequence`,
   );
-  assert.equal(run.events[0]?.sceneType, "video", `${prefix}: day 1 must be the video event`);
-  assert.equal(run.events[0]?.id, "video-call-scam", `${prefix}: day 1 must use the fixed video scenario`);
+  assert.match(run.events[0]?.id ?? "", /^email-/, `${prefix}: day 1 must use an email scenario from the library`);
   assert.equal(run.events[1]?.id, "sms-phishing", `${prefix}: day 2 must use the fixed SMS scenario`);
   assert.equal(run.events[2]?.id, "wechat-scam", `${prefix}: day 3 must use the fixed chat scenario`);
   assert.equal(run.events[3]?.id, "voice-call-scam", `${prefix}: day 4 must use the fixed audio scenario`);
+  assert.equal(run.events[4]?.id, "video-call-scam", `${prefix}: day 5 must use the fixed video scenario`);
   assert.equal(run.events[6]?.sceneType, "video", `${prefix}: day 7 must be the video event`);
   assert.equal(run.events[6]?.id, "video-call-scam", `${prefix}: day 7 must use the fixed video scenario`);
 
@@ -176,8 +176,8 @@ function validateRun(run, runIndex) {
     });
   });
 
-  assert.ok(genuineCount >= 1 && genuineCount <= 2, `${prefix}: genuineCount ${genuineCount} must be in [1, 2]`);
-  assert.ok(grayCount >= 1 && grayCount <= 2, `${prefix}: grayCount ${grayCount} must be in [1, 2]`);
+  assert.equal(genuineCount, 1, `${prefix}: the day-6 random event must be genuine`);
+  assert.ok(grayCount === 0 || grayCount === 1, `${prefix}: grayCount ${grayCount} must be 0 or 1`);
   assert.equal(run.genuineCount, genuineCount, `${prefix}: declared genuineCount must match events`);
   assert.equal(run.grayCount, grayCount, `${prefix}: declared grayCount must match events`);
 
@@ -393,8 +393,8 @@ async function main() {
   assert.ok(EVENT_TEMPLATES.length > 0, "EVENT_TEMPLATES must not be empty");
 
   const golden = { count: 0 };
-  const genuineCountDistribution = emptyDistribution([1, 2]);
-  const grayCountDistribution = emptyDistribution([1, 2]);
+  const genuineCountDistribution = emptyDistribution([1]);
+  const grayCountDistribution = emptyDistribution([0, 1]);
   const accumulators = Object.fromEntries(
     STRATEGY_NAMES.map((strategyName) => [strategyName, emptyStrategyAccumulator()]),
   );

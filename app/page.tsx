@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
+import { bossLossForOutcome } from "./boss-economy";
 import {
   PERSONAS,
   createRun,
@@ -17,6 +18,7 @@ import {
   type SceneType,
   type TruthKind,
 } from "./game-data";
+import { ordinaryChoiceWasCorrect, selectSettlementPersona } from "./settlement-personas";
 
 type Phase = "intro" | "event" | "boss" | "result";
 
@@ -59,10 +61,13 @@ type SimulatedBossRun = BossGenerationSnapshot & {
   events: ResolvedEvent[];
   golden: boolean;
   personaKey: PersonaKey;
+  bossPersonaKey: PersonaKey;
+  bossSnapshot: BossGenerationSnapshot;
 };
 
 const INITIAL_BALANCE = 100_000;
 const INITIAL_SCORES: AxisScores = { evidence: 0, social: 0, observe: 0 };
+const GAME_BRAND = "孤注一掷";
 
 const moneyFormatter = new Intl.NumberFormat("zh-CN", {
   maximumFractionDigits: 0,
@@ -130,6 +135,8 @@ function simulateRandomRunToBoss(): SimulatedBossRun {
     const history: HistoryItem[] = [];
     let lastTraits = INITIAL_SCORES;
     let survived = true;
+    let bossPersonaKey: PersonaKey | null = null;
+    let bossSnapshot: BossGenerationSnapshot | null = null;
 
     for (const [eventIndex, event] of run.events.entries()) {
       const survivableChoices = event.choices.filter((choice) => balance + choice.delta > 0);
@@ -162,9 +169,21 @@ function simulateRandomRunToBoss(): SimulatedBossRun {
         after: balance,
         traits: selected.traits,
       });
+
+      if (eventIndex === 5) {
+        bossPersonaKey = personaKeyFromScores(scores, lastTraits);
+        bossSnapshot = {
+          scores: { ...scores },
+          marks: [...marks],
+          balance,
+          grossLoss,
+          falsePositives,
+          history: [...history],
+        };
+      }
     }
 
-    if (survived && history.length === 7 && balance > 0) {
+    if (survived && history.length === 7 && balance > 0 && bossPersonaKey && bossSnapshot) {
       return {
         events: run.events,
         golden: run.golden,
@@ -175,6 +194,8 @@ function simulateRandomRunToBoss(): SimulatedBossRun {
         grossLoss,
         falsePositives,
         history,
+        bossPersonaKey,
+        bossSnapshot,
       };
     }
   }
@@ -206,18 +227,37 @@ export default function Home() {
   const [wechatStage, setWechatStage] = useState(0);
   const choiceLock = useRef(false);
   const bossGenerationId = useRef(0);
+  const bossGenerationSnapshot = useRef<BossGenerationSnapshot | null>(null);
+  const bossGenerationPersona = useRef<PersonaKey | null>(null);
 
   const currentEvent = deck[eventIndex];
   const persona = lockedPersona ? PERSONAS[lockedPersona] : null;
   const currentScenario = phase === "boss" ? boss : currentEvent;
   const day = phase === "boss" || phase === "result" ? 8 : eventIndex + 1;
-  const reachedBoss = Boolean(boss);
-  const perfect = Boolean(
-    golden &&
-      reachedBoss &&
-      bossOutcome === "counter" &&
-      grossLoss === 0 &&
-      falsePositives === 0,
+  const reachedBoss = phase === "boss" || bossOutcome !== null;
+  const correctAnswers = useMemo(
+    () => history.reduce(
+      (count, item, index) => count + Number(ordinaryChoiceWasCorrect(deck[index], item.choice)),
+      0,
+    ) + Number(bossOutcome === "counter"),
+    [bossOutcome, deck, history],
+  );
+  const completedAnswers = history.length + Number(bossOutcome !== null);
+  const settlementPersona = useMemo(
+    () => selectSettlementPersona({
+      cleared: bossOutcome !== null,
+      golden,
+      completedAnswers,
+      correctAnswers,
+      balance,
+      grossLoss,
+      falsePositives,
+      firstChoiceDelta: history[0]?.delta,
+      scores,
+      bossOutcome,
+      signature: `${lockedPersona ?? "none"}|${history.map((item) => item.choice).join("|")}|${bossOutcome ?? "none"}`,
+    }),
+    [balance, bossOutcome, completedAnswers, correctAnswers, falsePositives, golden, grossLoss, history, lockedPersona, scores],
   );
 
   const mostDefiningChoices = useMemo(
@@ -275,6 +315,70 @@ export default function Home() {
     setWechatStage(0);
     choiceLock.current = false;
     bossGenerationId.current += 1;
+    bossGenerationSnapshot.current = null;
+    bossGenerationPersona.current = null;
+    setPhase("event");
+    scrollHome();
+  }
+
+  function skipToFifthQuestion() {
+    const run = createRun();
+    let simulatedBalance = INITIAL_BALANCE;
+    let simulatedScores = { ...INITIAL_SCORES };
+    let simulatedMarks: MarkId[] = [];
+    let simulatedGrossLoss = 0;
+    let simulatedFalsePositives = 0;
+
+    const simulatedHistory = run.events.slice(0, 4).map((event, index) => {
+      const selected = event.choices.reduce((best, choice) => (
+        choice.delta > best.delta ? choice : best
+      ));
+      simulatedBalance = Math.max(0, simulatedBalance + selected.delta);
+      simulatedScores = {
+        evidence: simulatedScores.evidence + selected.traits.evidence,
+        social: simulatedScores.social + selected.traits.social,
+        observe: simulatedScores.observe + selected.traits.observe,
+      };
+      simulatedGrossLoss += selected.delta < 0 ? Math.abs(selected.delta) : 0;
+      simulatedFalsePositives += selected.falsePositive ? 1 : 0;
+      if (selected.mark && !simulatedMarks.includes(selected.mark) && simulatedMarks.length < 2) {
+        simulatedMarks = [...simulatedMarks, selected.mark];
+      }
+      return {
+        day: index + 1,
+        sceneType: event.sceneType,
+        title: event.title,
+        choice: selected.label,
+        delta: selected.delta,
+        after: simulatedBalance,
+        traits: selected.traits,
+      };
+    });
+
+    setDeck(run.events.slice(0, 7));
+    setGolden(run.golden);
+    setEventIndex(4);
+    setBalance(simulatedBalance);
+    setScores(simulatedScores);
+    setMarks(simulatedMarks);
+    setSceneMarks(simulatedMarks);
+    setOutcome(null);
+    setHistory(simulatedHistory);
+    setGrossLoss(simulatedGrossLoss);
+    setFalsePositives(simulatedFalsePositives);
+    setLockedPersona(null);
+    setBoss(null);
+    setBossLoading(false);
+    setBossError(null);
+    setBossFastPreview(false);
+    setBossOutcome(null);
+    setBossResult(null);
+    setCopied(false);
+    setWechatStage(0);
+    choiceLock.current = false;
+    bossGenerationId.current += 1;
+    bossGenerationSnapshot.current = null;
+    bossGenerationPersona.current = null;
     setPhase("event");
     scrollHome();
   }
@@ -284,7 +388,10 @@ export default function Home() {
     choiceLock.current = true;
 
     const isBoss = phase === "boss";
-    const nextBalance = Math.max(0, balance + choice.delta);
+    const appliedDelta = isBoss
+      ? bossLossForOutcome((choice as BossChoice).bossOutcome, balance)
+      : choice.delta;
+    const nextBalance = Math.max(0, balance + appliedDelta);
     setBalance(nextBalance);
 
     if (isBoss) {
@@ -293,7 +400,7 @@ export default function Home() {
         truthLabel: boss?.truthLabel ?? "真相揭晓 · 这是专属骗局",
         result: selected.result,
         tip: selected.tip,
-        delta: selected.delta,
+        delta: appliedDelta,
         after: nextBalance,
         bossOutcome: selected.bossOutcome,
         ending: selected.ending,
@@ -339,25 +446,31 @@ export default function Home() {
     const nextHistory = [...history, nextHistoryItem];
     setHistory(nextHistory);
 
-    if (nextBalance <= 0 || eventIndex === 6) {
+    if (nextBalance > 0 && eventIndex === 5) {
       const personaKey = personaKeyFromScores(nextScores, selected.traits);
-      setLockedPersona(personaKey);
+      const snapshot: BossGenerationSnapshot = {
+        scores: nextScores,
+        marks: nextMarks,
+        balance: nextBalance,
+        grossLoss: nextGrossLoss,
+        falsePositives: nextFalsePositives,
+        history: nextHistory,
+      };
+      bossGenerationSnapshot.current = snapshot;
+      bossGenerationPersona.current = personaKey;
+      setBossFastPreview(true);
+      void generateAiBoss(personaKey, snapshot, true);
+    }
 
-      if (nextBalance > 0 && eventIndex === 6) {
-        setBossFastPreview(true);
-        void generateAiBoss(
-          personaKey,
-          {
-            scores: nextScores,
-            marks: nextMarks,
-            balance: nextBalance,
-            grossLoss: nextGrossLoss,
-            falsePositives: nextFalsePositives,
-            history: nextHistory,
-          },
-          true,
-        );
-      }
+    if (nextBalance <= 0 || eventIndex === 6) {
+      setLockedPersona(personaKeyFromScores(nextScores, selected.traits));
+    }
+
+    if (nextBalance <= 0 && eventIndex === 6) {
+      bossGenerationId.current += 1;
+      setBoss(null);
+      setBossLoading(false);
+      setBossError(null);
     }
 
     setOutcome({
@@ -370,31 +483,32 @@ export default function Home() {
   }
 
   async function generateAiBoss(
-    personaKey: PersonaKey,
+    personaKey?: PersonaKey,
     snapshot?: BossGenerationSnapshot,
     fastPreview = false,
   ) {
+    const requestedPersona = personaKey ?? bossGenerationPersona.current;
+    const run = snapshot ?? bossGenerationSnapshot.current;
+    if (!requestedPersona || !run) {
+      setBossError("终局准备尚未完成，请重新开始本局。");
+      setBossLoading(false);
+      return;
+    }
+
+    bossGenerationPersona.current = requestedPersona;
+    bossGenerationSnapshot.current = run;
     const generationId = bossGenerationId.current + 1;
     bossGenerationId.current = generationId;
     setBoss(null);
     setBossError(null);
     setBossLoading(true);
 
-    const run = snapshot ?? {
-      scores,
-      marks,
-      balance,
-      grossLoss,
-      falsePositives,
-      history,
-    };
-
     try {
       const response = await fetch("/api/boss", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          personaKey,
+          personaKey: requestedPersona,
           scores: run.scores,
           marks: run.marks,
           balance: run.balance,
@@ -441,7 +555,7 @@ export default function Home() {
       setBalance(simulated.balance);
       setScores(simulated.scores);
       setMarks(simulated.marks);
-      setSceneMarks(simulated.marks);
+      setSceneMarks(simulated.bossSnapshot.marks);
       setOutcome(null);
       setHistory(simulated.history);
       setGrossLoss(simulated.grossLoss);
@@ -454,8 +568,10 @@ export default function Home() {
       setBossFastPreview(true);
       setCopied(false);
       choiceLock.current = false;
+      bossGenerationSnapshot.current = simulated.bossSnapshot;
+      bossGenerationPersona.current = simulated.bossPersonaKey;
       setPhase("boss");
-      void generateAiBoss(simulated.personaKey, simulated, true);
+      void generateAiBoss(simulated.bossPersonaKey, simulated.bossSnapshot, true);
       scrollHome();
     } catch (error) {
       setBossError(error instanceof Error ? error.message : "随机对局生成失败，请重试。");
@@ -473,15 +589,24 @@ export default function Home() {
     if (phase === "boss" || bankrupt) {
       setPhase("result");
     } else if (eventIndex === 6) {
-      setSceneMarks(marks);
+      setSceneMarks(bossGenerationSnapshot.current?.marks ?? []);
       setPhase("boss");
       setBossFastPreview(true);
-      if (lockedPersona && !boss && !bossLoading) {
-        void generateAiBoss(lockedPersona, undefined, true);
-      } else if (!lockedPersona) {
-        setBossError("人格数据尚未完成，请重新开始本局。");
+      if (!boss && !bossLoading && bossGenerationPersona.current && bossGenerationSnapshot.current) {
+        void generateAiBoss(undefined, undefined, true);
+      } else if (!bossGenerationPersona.current || !bossGenerationSnapshot.current) {
+        setBossError("终局准备尚未完成，请重新开始本局。");
       }
     } else {
+      if (
+        eventIndex === 5
+        && !boss
+        && !bossLoading
+        && bossGenerationPersona.current
+        && bossGenerationSnapshot.current
+      ) {
+        void generateAiBoss(undefined, undefined, true);
+      }
       setSceneMarks(marks);
       setEventIndex((index) => index + 1);
     }
@@ -490,10 +615,10 @@ export default function Home() {
   }
 
   async function copyResult() {
-    if (!persona) return;
+    if (!persona || !settlementPersona) return;
     const bossLine = reachedBoss ? "我撑到了第 8 天专属 Boss" : "我未能撑到第 8 天";
-    const perfectLine = perfect ? "，并解锁了隐藏的「零损完美人格」" : "";
-    const text = `我的反诈人格是「${persona.name}」：${persona.quote}\n最终余额 ${money(balance)}，${bossLine}${perfectLine}。\n《完蛋！我被骗子包围了！》`;
+    const answerLine = `答对 ${correctAnswers}/${completedAnswers} 题`;
+    const text = `我的反诈人格是「${settlementPersona.name}」：${settlementPersona.description}\n${answerLine}，最终余额 ${money(balance)}，${bossLine}。\n《${GAME_BRAND}》`;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -508,7 +633,7 @@ export default function Home() {
         <div className="paper-grain" aria-hidden="true" />
         <div className="intro-grid">
           <div className="poster-frame" aria-hidden="true">
-            <Image src="/cover_8_days.png" alt="" width={1086} height={1448} priority unoptimized />
+            <Image src="/cover-main-v2.jpg" alt="" width={600} height={822} priority unoptimized />
             <span className="poster-tape poster-tape-one" />
             <span className="poster-tape poster-tape-two" />
           </div>
@@ -516,8 +641,8 @@ export default function Home() {
           <section className="intro-copy">
             <p className="eyebrow">8 日防骗生存肉鸽 · 反诈人格测试</p>
             <h1>
-              完蛋！
-              <span>我被骗子包围了！</span>
+              {GAME_BRAND}
+              <span>别扫，你也过不了第二关</span>
             </h1>
             <p className="lead">
               带着 <strong>10 万元</strong>穿过 7 个真假难辨事件。第 8 天，骗子会针对你暴露出的性格找上门。
@@ -528,68 +653,65 @@ export default function Home() {
               <p>事件真假与线索在选择前已经生成；余额只在发生真实资金流动时变化。</p>
             </div>
 
-            <button className="primary-cta" type="button" onClick={startGame}>
+            <button className="primary-cta intro-start-button" type="button" onClick={startGame}>
               <span>领取 ¥100,000</span>
-              开始被包围 →
+              开始闯关 →
             </button>
-
-            <div className="rules-grid" aria-label="游戏规则">
-              <div>
-                <b>01</b>
-                <span>7 个真假难辨事件</span>
-              </div>
-              <div>
-                <b>02</b>
-                <span>1 个专属 Boss</span>
-              </div>
-              <div>
-                <b>03</b>
-                <span>8 种反诈人格</span>
-              </div>
-            </div>
 
             <p className="tiny-note">真实套路，荒诞演出。仅供反诈学习与娱乐，不构成任何投资建议。</p>
           </section>
         </div>
 
-        <button
-          className="boss-shortcut-button"
-          type="button"
-          onClick={skipToAiBoss}
-          aria-label="随机跑完前七天，直达第八天专属 Boss"
-          title="随机跑完前七天，直达第八天专属 Boss"
-        >
-          <span aria-hidden="true">»»</span>
-          <small>DAY 8</small>
-        </button>
+        {/* 调试用快捷跳转按钮暂时停用；保留代码，便于开发阶段按需恢复。
+        <div className="intro-shortcut-buttons" aria-label="封面快捷入口">
+          <button
+            className="intro-shortcut-button day-five-shortcut-button"
+            type="button"
+            onClick={skipToFifthQuestion}
+            aria-label="直达第五题视频题"
+            title="直达第五题视频题"
+          >
+            <span aria-hidden="true">↠</span>
+            <small>DAY 5</small>
+          </button>
+          <button
+            className="intro-shortcut-button boss-shortcut-button"
+            type="button"
+            onClick={skipToAiBoss}
+            aria-label="随机跑完前七天，直达第八天专属 Boss"
+            title="随机跑完前七天，直达第八天专属 Boss"
+          >
+            <span aria-hidden="true">»»</span>
+            <small>DAY 8</small>
+          </button>
+        </div>
+        */}
       </main>
     );
   }
 
-  if (phase === "result" && persona) {
+  if (phase === "result" && persona && settlementPersona) {
     const lastDay = reachedBoss ? 8 : Math.max(1, history.length);
+    const isPerfectResult = settlementPersona.category === "perfect";
 
     return (
       <main className="game-shell result-shell">
         <div className="paper-grain" aria-hidden="true" />
-        <section className={`result-card ${perfect ? "perfect-result" : ""}`}>
+        <section className={`result-card ${isPerfectResult ? "perfect-result" : ""}`}>
           <header className="result-header">
             <p className="eyebrow">你的反诈人格鉴定书</p>
-            {perfect && <span className="grade-stamp grade-win">零损完美人格</span>}
-            <p className="persona-code">ANTI-SCAM TYPE · {persona.key}</p>
-            <h1>{persona.name}</h1>
-            <p className="persona-title">“{persona.title}”</p>
+            <h1>{settlementPersona.name}</h1>
           </header>
 
-          <div className="result-quote">{persona.quote}</div>
+          <div className="result-quote">{settlementPersona.description}</div>
 
           <div className="result-columns">
             <div className="report-block strength-block">
-              <span>你的防线</span>
+              <span>你的判断习惯</span>
               <p>{persona.strength}</p>
             </div>
             <div className="report-block blind-block">
-              <span>情境盲区</span>
+              <span>需要注意</span>
               <p>{persona.blindSpot}</p>
             </div>
           </div>
@@ -627,8 +749,8 @@ export default function Home() {
               <b>第 {lastDay} 天</b>
             </div>
             <div>
-              <span>真实事件误拒</span>
-              <b>{falsePositives} 次</b>
+              <span>答题结果</span>
+              <b>{correctAnswers}/{completedAnswers} 题</b>
             </div>
           </div>
 
@@ -665,7 +787,7 @@ export default function Home() {
         <div className="paper-grain" aria-hidden="true" />
         <header className="game-header">
           <div>
-            <p className="mini-brand">完蛋！我被骗子包围了！</p>
+            <p className="mini-brand">{GAME_BRAND}</p>
             <h1>{bossLoading ? "第 8 天 · Boss 准备中" : "第 8 天 · 专属 Boss 等待重试"}</h1>
           </div>
           <div className="day-progress" aria-label="当前第 8 天，共 8 天">
@@ -693,7 +815,7 @@ export default function Home() {
             <>
               <p className="eyebrow">终局剧本{bossFastPreview ? "快速" : "正在"}拼装</p>
               <h2>你的盲区，正在成为它的剧本</h2>
-              <p>系统正在分析前七天的选择、行为倾向与损失，为这一局生成唯一的终局来电。</p>
+              <p>系统正在准备只属于这一局的终局来电。</p>
               <div className="ai-boss-progress" aria-hidden="true"><span /></div>
             </>
           ) : (
@@ -704,8 +826,8 @@ export default function Home() {
               <button
                 type="button"
                 className="primary-cta compact"
-                onClick={() => lockedPersona && void generateAiBoss(lockedPersona, undefined, bossFastPreview)}
-                disabled={!lockedPersona}
+                onClick={() => void generateAiBoss(undefined, undefined, bossFastPreview)}
+                disabled={!bossGenerationPersona.current || !bossGenerationSnapshot.current}
               >
                 重新生成专属 Boss
               </button>
@@ -722,6 +844,7 @@ export default function Home() {
   const isBoss = phase === "boss";
   const isVideoCallEvent = !isBoss && currentEvent?.sceneType === "video";
   const isSmsEvent = !isBoss && currentEvent?.sceneType === "sms";
+  const isEmailEvent = !isBoss && currentEvent?.sceneType === "email";
   const isWechatEvent = !isBoss && currentEvent?.sceneType === "chat";
   const isVoiceCallEvent = !isBoss && currentEvent?.sceneType === "audio";
   const scene = sceneWithMarks(
@@ -735,7 +858,7 @@ export default function Home() {
       <div className="paper-grain" aria-hidden="true" />
       <header className="game-header">
         <div>
-          <p className="mini-brand">完蛋！我被骗子包围了！</p>
+          <p className="mini-brand">{GAME_BRAND}</p>
           <h1>{isBoss ? "第 8 天 · Boss 来电" : `第 ${day} 天 · 生存中`}</h1>
         </div>
         <div className="day-progress" aria-label={`当前第 ${day} 天，共 8 天`}>
@@ -761,21 +884,41 @@ export default function Home() {
       </section>
 
       <div className="play-grid">
-        <section className={`event-card ${isBoss ? "boss-card" : ""} ${isVideoCallEvent ? "video-call-event-card" : ""} ${isSmsEvent ? "sms-event-card" : ""} ${isWechatEvent ? "wechat-event-card" : ""} ${isVoiceCallEvent ? "voice-call-event-card" : ""} ${outcome ? "has-outcome" : ""}`}>
+        <section className={`event-card ${isBoss ? "boss-card" : ""} ${isVideoCallEvent ? "video-call-event-card" : ""} ${isSmsEvent ? "sms-event-card" : ""} ${isEmailEvent ? "email-event-card" : ""} ${isWechatEvent ? "wechat-event-card" : ""} ${isVoiceCallEvent ? "voice-call-event-card" : ""} ${outcome ? "has-outcome" : ""}`}>
           {isBoss && (
             <div className="boss-alert">
               <b>专属 BOSS</b>
-              <span>根据你前 7 天的选择实时生成</span>
             </div>
           )}
 
           {isVideoCallEvent ? (
-            !outcome && <VideoCallScene choices={choices} onChoose={choose} />
+            !outcome && (
+              <VideoCallScene
+                event={currentEvent as ResolvedEvent}
+                choices={choices}
+                onChoose={choose}
+              />
+            )
           ) : isSmsEvent ? (
-            !outcome && <SmsMessageScene choices={choices} onChoose={choose} />
+            !outcome && (
+              <SmsMessageScene
+                event={currentEvent as ResolvedEvent}
+                choices={choices}
+                onChoose={choose}
+              />
+            )
+          ) : isEmailEvent ? (
+            !outcome && (
+              <EmailMessageScene
+                event={currentEvent as ResolvedEvent}
+                choices={choices}
+                onChoose={choose}
+              />
+            )
           ) : isWechatEvent ? (
             !outcome && (
               <WechatChatScene
+                event={currentEvent as ResolvedEvent}
                 choices={choices}
                 onChoose={choose}
                 stage={wechatStage}
@@ -783,7 +926,13 @@ export default function Home() {
               />
             )
           ) : isVoiceCallEvent ? (
-            !outcome && <VoiceCallScene choices={choices} onChoose={choose} />
+            !outcome && (
+              <VoiceCallScene
+                event={currentEvent as ResolvedEvent}
+                choices={choices}
+                onChoose={choose}
+              />
+            )
           ) : (
             <>
               <div className="caller-row">
@@ -854,8 +1003,11 @@ export default function Home() {
   );
 }
 
-const VIDEO_SCAM_SCRIPT =
-  "小文，是我，你朋友。我现在在医院，银行卡限额了，急需六万五千元做手术押金。你先转到另一个账户，回头马上还你。先别告诉别人，免得他们担心。";
+const VIDEO_CHOICE_ORDER = [
+  "video-call-transfer",
+  "video-call-refuse",
+  "video-call-continue",
+];
 
 function IphoneFrame({
   children,
@@ -896,150 +1048,262 @@ function IphoneFrame({
 }
 
 function VideoCallScene({
+  event,
   choices,
   onChoose,
 }: {
+  event: ResolvedEvent;
   choices: Array<ResolvedChoice | BossChoice>;
   onChoose: (choice: ResolvedChoice | BossChoice) => void;
 }) {
-  const refuseChoice = choices.find((choice) => choice.id === "video-call-refuse");
-  const transferChoice = choices.find((choice) => choice.id === "video-call-transfer");
-  const [videoStage, setVideoStage] = useState<"ringing" | "preview" | "playing" | "decision">("ringing");
+  const activeVideoScenario = event.videoScenario;
+  const videoChoices = [...choices].sort(
+    (left, right) => VIDEO_CHOICE_ORDER.indexOf(left.id) - VIDEO_CHOICE_ORDER.indexOf(right.id),
+  );
+  const [videoStage, setVideoStage] = useState<"question" | "ringing" | "playing" | "decision">("question");
+  const incomingTimer = useRef<number | null>(null);
   const fallbackTimer = useRef<number | null>(null);
+  const ringtoneRef = useRef<HTMLAudioElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const videoFinished = useRef(false);
 
   useEffect(() => {
+    const ringtone = new Audio("/wechat-video-ringtone.mp3");
+    ringtone.loop = true;
+    ringtone.preload = "auto";
+    ringtone.volume = 0.8;
+    ringtoneRef.current = ringtone;
+    videoFinished.current = false;
+    incomingTimer.current = window.setTimeout(() => {
+      setVideoStage((stage) => stage === "question" ? "ringing" : stage);
+      void ringtone.play().catch(() => {
+        // 浏览器可能在没有用户交互时阻止自动播放，来电界面仍可正常接听。
+      });
+    }, 1_000);
+
     return () => {
       videoFinished.current = true;
+      if (incomingTimer.current !== null) window.clearTimeout(incomingTimer.current);
       if (fallbackTimer.current !== null) window.clearTimeout(fallbackTimer.current);
-      window.speechSynthesis?.cancel();
+      ringtone.pause();
+      ringtone.currentTime = 0;
+      ringtoneRef.current = null;
+      videoRef.current?.pause();
     };
   }, []);
 
-  if (!refuseChoice || !transferChoice) return null;
+  if (choices.length !== 3 || !activeVideoScenario) return null;
 
   function finishVideo() {
     if (videoFinished.current) return;
     videoFinished.current = true;
     if (fallbackTimer.current !== null) window.clearTimeout(fallbackTimer.current);
-    window.speechSynthesis?.cancel();
+    videoRef.current?.pause();
     setVideoStage("decision");
   }
 
-  function openVideoPreview() {
-    if (videoStage !== "ringing") return;
-    setVideoStage("preview");
-  }
-
   function answerVideo() {
-    if (videoStage !== "preview") return;
+    if (videoStage !== "ringing") return;
+    if (ringtoneRef.current) {
+      ringtoneRef.current.pause();
+      ringtoneRef.current.currentTime = 0;
+    }
     setVideoStage("playing");
     videoFinished.current = false;
+    fallbackTimer.current = window.setTimeout(
+      finishVideo,
+      (activeVideoScenario.durationSeconds + 5) * 1_000,
+    );
+  }
 
-    if ("speechSynthesis" in window && "SpeechSynthesisUtterance" in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(VIDEO_SCAM_SCRIPT);
-      utterance.lang = "zh-CN";
-      utterance.rate = 0.94;
-      utterance.pitch = 0.92;
-      utterance.onend = finishVideo;
-      utterance.onerror = finishVideo;
-      window.speechSynthesis.speak(utterance);
-      fallbackTimer.current = window.setTimeout(finishVideo, 24_000);
-    } else {
-      fallbackTimer.current = window.setTimeout(finishVideo, 3_800);
-    }
+  if (videoStage === "question" || videoStage === "ringing") {
+    const introEvent = event.introEvent ?? event;
+
+    return (
+      <div className={`video-question-stage ${videoStage === "ringing" ? "has-incoming-call" : ""}`}>
+        <div className="caller-row">
+          <span className="caller-avatar">{introEvent.icon}</span>
+          <div>
+            <small>{introEvent.category}</small>
+            <p>{introEvent.caller}</p>
+          </div>
+          <span className="incoming-badge">待判断</span>
+        </div>
+
+        <h2>{introEvent.title}</h2>
+        <p className="scene-copy">{introEvent.scene}</p>
+
+        <div className="choice-list video-question-placeholder" aria-label="视频来电打断前的题目选项">
+          {introEvent.choices.map((choice, index) => (
+            <button
+              type="button"
+              className="choice-button"
+              key={choice.id}
+              disabled
+              tabIndex={-1}
+            >
+              <span className="choice-letter">{String.fromCharCode(65 + index)}</span>
+              <span className="choice-copy">
+                <b>{choice.label}</b>
+                <small>{choice.hint}</small>
+              </span>
+              <span className="choice-arrow">→</span>
+            </button>
+          ))}
+        </div>
+
+        {videoStage === "ringing" && (
+          <div className="video-question-call-layer">
+            <div className="wechat-video-banner" role="dialog" aria-label={`${activeVideoScenario.notificationName}邀请你进行微信视频通话`}>
+              <span className="wechat-video-avatar" aria-hidden="true"><i /></span>
+              <div className="wechat-video-caller">
+                <strong>{activeVideoScenario.notificationName}</strong>
+                <small>邀请你视频通话…</small>
+              </div>
+              <span className="wechat-video-decline" aria-hidden="true"><i /></span>
+              <button type="button" className="wechat-video-answer" aria-label="接听微信视频通话" onClick={answerVideo}>
+                <i aria-hidden="true" />
+              </button>
+              <span className="wechat-video-ignore" aria-hidden="true"><i />忽略</span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
   }
 
   return (
-    <IphoneFrame
-      className={`video-call-phone ${videoStage === "ringing" ? "" : "is-live"}`}
-      time="17:26"
-      battery={41}
-      dark={videoStage !== "ringing"}
-      label="朋友发来的微信视频通话"
-    >
-      {videoStage === "ringing" ? (
-        <div className="wechat-video-incoming">
-          <div className="wechat-video-backdrop" aria-hidden="true">
-            <span>微信</span>
-            <i /><i /><i />
-          </div>
-          <div className="wechat-video-banner" role="dialog" aria-label="朋友邀请你进行微信视频通话">
-            <span className="wechat-video-avatar" aria-hidden="true"><i /></span>
-            <div className="wechat-video-caller">
-              <strong>朋友</strong>
-              <small>邀请你视频通话…</small>
-            </div>
-            <span className="wechat-video-decline" aria-hidden="true"><i /></span>
-            <button type="button" className="wechat-video-answer" aria-label="打开微信视频通话邀请" onClick={openVideoPreview}>
-              <i aria-hidden="true" />
-            </button>
-            <span className="wechat-video-ignore" aria-hidden="true"><i />忽略</span>
-          </div>
-        </div>
-      ) : (
-        <div className={`wechat-video-live ${videoStage}`} aria-live="polite">
-          <div className="wechat-video-feed" aria-hidden="true"><i /><i /><i /></div>
-          <div className="wechat-video-shade" aria-hidden="true" />
-          {videoStage === "preview" && (
-            <>
-              <span className="wechat-video-live-ignore" aria-hidden="true"><i />忽略</span>
-              <div className="wechat-video-identity">
-                <span className="wechat-video-avatar large" aria-hidden="true"><i /></span>
-                <strong>朋友</strong>
-                <span className="wechat-video-dots" aria-hidden="true"><i /><i /><i /></span>
-              </div>
-            </>
-          )}
-
-          {videoStage === "decision" ? (
-            <div className="wechat-video-decision wechat-reveal" aria-label="请选择是否转钱">
-              <div>
-                <button type="button" onClick={() => onChoose(refuseChoice)}>
-                  不转钱
+    <div className={`handheld-video-scene ${videoStage}`} aria-live="polite">
+      <div className="handheld-video-player">
+        <video
+          ref={videoRef}
+          className="handheld-video-media"
+          src={activeVideoScenario.videoSrc}
+          aria-label={`${activeVideoScenario.notificationName}发来的手持视频内容`}
+          autoPlay
+          playsInline
+          preload="auto"
+          onEnded={finishVideo}
+          onError={finishVideo}
+        />
+        {videoStage === "decision" && (
+          <div className="handheld-video-decision wechat-reveal" aria-label="请选择你的应对方式">
+            <p>{activeVideoScenario.decisionPrompt}</p>
+            <div className="choice-list">
+              {videoChoices.map((choice, index) => (
+                <button className="choice-button" type="button" key={choice.id} onClick={() => onChoose(choice)}>
+                  <span className="choice-letter">{String.fromCharCode(65 + index)}</span>
+                  <span className="choice-copy">
+                    <b>{choice.label}</b>
+                    <small>{choice.hint}</small>
+                  </span>
+                  <span className="choice-arrow">→</span>
                 </button>
-                <button type="button" onClick={() => onChoose(transferChoice)}>
-                  转钱
-                </button>
-              </div>
+              ))}
             </div>
-          ) : (
-            <>
-              <div className="wechat-video-controls" aria-hidden="true">
-                <span className="light"><i className="microphone"><b /></i><small>麦克风已开</small></span>
-                <span className="light"><i className="camera" /><small>摄像头已开</small></span>
-                <span><i className="portrait"><b /></i><small>模糊背景</small></span>
-                <span><i className="flip"><b /><b /></i><small>翻转</small></span>
-              </div>
-              <div className={`wechat-video-actions ${videoStage === "playing" ? "connected" : ""}`}>
-                <span className="hangup"><i /></span>
-                {videoStage === "preview" && (
-                  <button type="button" className="return" aria-label="接听微信视频通话" onClick={answerVideo}><i /></button>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      )}
-    </IphoneFrame>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
 function SmsMessageScene({
+  event,
   choices,
   onChoose,
 }: {
+  event: ResolvedEvent;
   choices: Array<ResolvedChoice | BossChoice>;
   onChoose: (choice: ResolvedChoice | BossChoice) => void;
 }) {
   const backChoice = choices.find((choice) => choice.id === "sms-back");
   const linkChoice = choices.find((choice) => choice.id === "sms-link");
+  const [smsStage, setSmsStage] = useState<"question" | "notification" | "detail">("question");
 
-  if (!backChoice || !linkChoice) return null;
+  useEffect(() => {
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const notificationTimer = window.setTimeout(
+      () => setSmsStage("notification"),
+      reducedMotion ? 20 : 1_000,
+    );
+
+    return () => window.clearTimeout(notificationTimer);
+  }, []);
+
+  useEffect(() => {
+    if (smsStage !== "notification") return;
+    const detailTimer = window.setTimeout(
+      () => setSmsStage("detail"),
+      EMAIL_SMS_NOTIFICATION_AUTO_OPEN_MS,
+    );
+    return () => window.clearTimeout(detailTimer);
+  }, [smsStage]);
+
+  const smsScenario = event.smsScenario;
+  if (!backChoice || !linkChoice || !smsScenario) return null;
+
+  if (smsStage !== "detail") {
+    const introEvent = event.introEvent ?? event;
+
+    return (
+      <div className={`video-question-stage sms-question-stage ${smsStage === "notification" ? "has-sms-notification" : ""}`} aria-live="polite">
+        <div className="caller-row">
+          <span className="caller-avatar">{introEvent.icon}</span>
+          <div>
+            <small>{introEvent.category}</small>
+            <p>{introEvent.caller}</p>
+          </div>
+          <span className="incoming-badge">待判断</span>
+        </div>
+
+        <h2>{introEvent.title}</h2>
+        <p className="scene-copy">{introEvent.scene}</p>
+
+        <div className="choice-list video-question-placeholder" aria-label="短信提醒出现前的题目选项">
+          {introEvent.choices.map((choice, index) => (
+            <button
+              type="button"
+              className="choice-button"
+              key={choice.id}
+              disabled
+              tabIndex={-1}
+            >
+              <span className="choice-letter">{String.fromCharCode(65 + index)}</span>
+              <span className="choice-copy">
+                <b>{choice.label}</b>
+                <small>{choice.hint}</small>
+              </span>
+              <span className="choice-arrow">→</span>
+            </button>
+          ))}
+        </div>
+
+        {smsStage === "notification" && (
+          <div className="email-question-notification-layer sms-question-notification-layer">
+            <button
+              type="button"
+              className="email-notification sms-notification"
+              onClick={() => setSmsStage("detail")}
+              aria-label={`打开来自 ${smsScenario.sender} 的短信`}
+            >
+              <div className="email-notification-meta">
+                <span className="email-app-icon sms-app-icon" aria-hidden="true">●</span>
+                <b>信息</b>
+                <small>现在</small>
+              </div>
+              <strong>{smsScenario.sender}</strong>
+              <p>{smsScenario.message}</p>
+              <span className="notification-open-hint">点击查看 · 5 秒后自动打开</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <IphoneFrame className="sms-phone" time="13:06" battery={38} label="陌生号码发来的诈骗短信">
+    <IphoneFrame className="sms-phone" time="13:06" battery={38} label={`${smsScenario.sender}发来的短信`}>
       <div className="sms-conversation-head">
         <button
           type="button"
@@ -1053,7 +1317,7 @@ function SmsMessageScene({
 
         <div className="sms-sender">
           <span className="sms-avatar" aria-hidden="true"><i /></span>
-          <strong>1069 8517 2046</strong>
+          <strong>{smsScenario.sender}</strong>
           <small>信息 · 短信<br />今天 13:06</small>
         </div>
       </div>
@@ -1061,15 +1325,16 @@ function SmsMessageScene({
       <div className="sms-thread">
         <div className="sms-bubble">
           <p>
-            【账户安全中心】检测到您的支付账户存在异常登录。请于 30 分钟内完成安全验证，否则账户将暂停使用。
+            {smsScenario.message}
             <button
               type="button"
               className="sms-phishing-link"
               onClick={() => onChoose(linkChoice)}
-              aria-label="点击短信中的账户验证链接"
+              aria-label={`点击${smsScenario.sender}短信中的链接`}
             >
-              https://account-check.example/verify
+              {smsScenario.link}
             </button>
+            {smsScenario.footer && <span className="sms-message-footer">{smsScenario.footer}</span>}
           </p>
         </div>
         <p className="sms-warning">若未预期会收到来自未知发件人的信息，其可能为垃圾信息。</p>
@@ -1084,11 +1349,24 @@ function SmsMessageScene({
   );
 }
 
-const WECHAT_OPENING_MESSAGE =
-  "我是老友 CC！江湖救急，我爸住院了，医生催着交押金，还差 6.5 万。微信限额了，能不能先转到我发你的卡里？🙏";
-const WECHAT_USER_REPLY = "我不信";
-const WECHAT_PROOF_MESSAGE =
-  "真是我，身份证都拍给你了。现在 ICU 抢救，医生催着缴费，再不交就停手术。";
+const EMAIL_SMS_NOTIFICATION_AUTO_OPEN_MS = 5_000;
+const WECHAT_NOTIFICATION_AUTO_OPEN_MS = 5_000;
+const WECHAT_FIRST_MESSAGE_DELAY_MS = 520;
+const WECHAT_IMAGE_READING_DELAY_MS = 1_700;
+const WECHAT_READING_DELAY_REDUCTION_MS = 500;
+
+function shortenWechatDelay(delay: number) {
+  return Math.max(20, delay - WECHAT_READING_DELAY_REDUCTION_MS);
+}
+
+function wechatReadingDelay(message?: { kind: string; text?: string }) {
+  if (!message) return shortenWechatDelay(WECHAT_FIRST_MESSAGE_DELAY_MS);
+  if (message.kind === "image") return shortenWechatDelay(WECHAT_IMAGE_READING_DELAY_MS);
+  const characterCount = message.text?.replace(/\s/g, "").length ?? 0;
+  const baseDelay = message.kind === "system" ? 800 : 650;
+  const naturalDelay = Math.min(3_800, Math.max(1_000, baseDelay + characterCount * 65));
+  return shortenWechatDelay(naturalDelay);
+}
 
 function StreamedChatText({
   text,
@@ -1152,71 +1430,440 @@ function StreamedChatText({
   );
 }
 
+function EmailMessageScene({
+  event,
+  choices,
+  onChoose,
+}: {
+  event: ResolvedEvent;
+  choices: Array<ResolvedChoice | BossChoice>;
+  onChoose: (choice: ResolvedChoice | BossChoice) => void;
+}) {
+  const backChoice = choices.find((choice) => choice.id === "email-back");
+  const linkChoice = choices.find((choice) => choice.id === "email-link");
+  const email = event.emailScenario;
+  const [emailStage, setEmailStage] = useState<"question" | "notification" | "detail">("question");
+
+  useEffect(() => {
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const notificationTimer = window.setTimeout(
+      () => setEmailStage("notification"),
+      reducedMotion ? 20 : 2_000,
+    );
+
+    return () => window.clearTimeout(notificationTimer);
+  }, []);
+
+  useEffect(() => {
+    if (emailStage !== "notification") return;
+    const detailTimer = window.setTimeout(
+      () => setEmailStage("detail"),
+      EMAIL_SMS_NOTIFICATION_AUTO_OPEN_MS,
+    );
+    return () => window.clearTimeout(detailTimer);
+  }, [emailStage]);
+
+  if (!backChoice || !linkChoice || !email) return null;
+
+  if (emailStage !== "detail") {
+    const introEvent = event.introEvent ?? event;
+
+    return (
+      <div className={`video-question-stage email-question-stage ${emailStage === "notification" ? "has-email-notification" : ""}`} aria-live="polite">
+        <div className="caller-row">
+          <span className="caller-avatar">{introEvent.icon}</span>
+          <div>
+            <small>{introEvent.category}</small>
+            <p>{introEvent.caller}</p>
+          </div>
+          <span className="incoming-badge">待判断</span>
+        </div>
+
+        <h2>{introEvent.title}</h2>
+        <p className="scene-copy">{introEvent.scene}</p>
+
+        <div className="choice-list video-question-placeholder" aria-label="邮件提醒出现前的题目选项">
+          {introEvent.choices.map((choice, index) => (
+            <button
+              type="button"
+              className="choice-button"
+              key={choice.label}
+              disabled
+              tabIndex={-1}
+            >
+              <span className="choice-letter">{String.fromCharCode(65 + index)}</span>
+              <span className="choice-copy">
+                <b>{choice.label}</b>
+                <small>{choice.hint}</small>
+              </span>
+              <span className="choice-arrow">→</span>
+            </button>
+          ))}
+        </div>
+
+        {emailStage === "notification" && (
+          <div className="email-question-notification-layer">
+            <button
+              type="button"
+              className="email-notification"
+              onClick={() => setEmailStage("detail")}
+              aria-label={`打开来自 ${email.senderName} 的邮件`}
+            >
+              <div className="email-notification-meta">
+                <span className="email-app-icon" aria-hidden="true">✉</span>
+                <b>邮件</b>
+                <small>现在</small>
+              </div>
+              <strong>{email.senderName}</strong>
+              <p>{email.preview}</p>
+              <span className="notification-open-hint">点击查看 · 5 秒后自动打开</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <IphoneFrame className="email-phone" time={email.phoneTime} battery={email.battery} label={email.subject}>
+      <div className="email-detail-view">
+        <header className="email-detail-header">
+          <button type="button" onClick={() => onChoose(backChoice)} aria-label="返回邮件列表，不使用邮件中的链接">
+            ‹
+          </button>
+          <strong>详情</strong>
+          <span aria-hidden="true">•••</span>
+        </header>
+
+        <div className="email-detail-scroll">
+          <h2>{email.subject}</h2>
+          <div className="email-sender-row">
+            <span className="email-sender-avatar" aria-hidden="true"><i /></span>
+            <div>
+              <strong>{email.senderName}</strong>
+              <small>{email.senderAddress}<br />收件人：{email.recipient}</small>
+            </div>
+            <time>{email.receivedAt}</time>
+          </div>
+
+          <div className="email-course-copy">
+            {email.blocks.map((block, index) => {
+              const key = `${block.type}-${index}`;
+              if (block.type === "heading") return <h3 key={key}>{block.text}</h3>;
+              if (block.type === "paragraph") return <p key={key}>{block.text}</p>;
+              if (block.type === "fields") {
+                return (
+                  <div className="email-body-fields" key={key}>
+                    {block.items.map((item) => (
+                      <p key={item.label}><b>{item.label}：</b>{item.value}</p>
+                    ))}
+                  </div>
+                );
+              }
+              if (block.type === "ordered-list") {
+                return (
+                  <ol className="email-body-list" key={key}>
+                    {block.items.map((item) => <li key={item}>{item}</li>)}
+                  </ol>
+                );
+              }
+              if (block.type === "link") {
+                return (
+                  <div className="email-body-link" key={key}>
+                    <h3>{block.label}</h3>
+                    <button type="button" className="email-course-link" onClick={() => onChoose(linkChoice)}>
+                      {block.url}
+                    </button>
+                  </div>
+                );
+              }
+              return (
+                <div className="email-body-signature" key={key}>
+                  {block.lines.map((line) => <p key={line}>{line}</p>)}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <footer className="email-toolbar" aria-hidden="true">
+          <span><b>ϟ</b><small>智能总结</small></span>
+          <span><b>□</b><small>回复</small></span>
+          <span><b>▣</b><small>回复全部</small></span>
+          <span><b>↗</b><small>转发</small></span>
+          <span><b>⌘</b><small>分享</small></span>
+        </footer>
+      </div>
+    </IphoneFrame>
+  );
+}
+
 function WechatChatScene({
+  event,
   choices,
   onChoose,
   stage,
   onAdvanceStage,
 }: {
+  event: ResolvedEvent;
   choices: Array<ResolvedChoice | BossChoice>;
   onChoose: (choice: ResolvedChoice | BossChoice) => void;
   stage: number;
   onAdvanceStage: (stage: number) => void;
 }) {
-  const refuseChoice = choices.find((choice) => choice.id === "wechat-refuse");
-  const transferChoice = choices.find((choice) => choice.id === "wechat-transfer");
   const threadRef = useRef<HTMLDivElement>(null);
+  const [entryStage, setEntryStage] = useState<"question" | "notification" | "content">("question");
+  const [selectedReply, setSelectedReply] = useState<string | null>(null);
+  const [openingVisibleCount, setOpeningVisibleCount] = useState(0);
+  const [openingReady, setOpeningReady] = useState(false);
+  const [beforeVisibleCount, setBeforeVisibleCount] = useState(0);
+  const [closingVisibleCount, setClosingVisibleCount] = useState(0);
+  const scenario = event.wechatScenario;
+  const openingMessages = useMemo(() => scenario?.openingMessages ?? [], [scenario]);
+  const beforeMessages = useMemo(() => scenario?.followupBeforeEvidence ?? [], [scenario]);
+  const closingMessages = useMemo(() => {
+    if (!scenario) return [];
+    const evidenceMessage = scenario.evidence
+      ? {
+          id: scenario.id + "-evidence",
+          kind: "image" as const,
+          senderId: scenario.evidence.senderId,
+          imageSrc: scenario.evidence.imageSrc,
+          imageAspect: scenario.evidence.imageAspect,
+          alt: scenario.evidence.alt,
+        }
+      : null;
+    return evidenceMessage
+      ? [evidenceMessage, ...scenario.followupAfterEvidence]
+      : scenario.followupAfterEvidence;
+  }, [scenario]);
 
   useEffect(() => {
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const notificationTimer = window.setTimeout(
+      () => setEntryStage("notification"),
+      reducedMotion ? 20 : 1_000,
+    );
+    return () => window.clearTimeout(notificationTimer);
+  }, []);
+
+  useEffect(() => {
+    if (entryStage !== "notification") return;
+    const contentTimer = window.setTimeout(
+      () => setEntryStage("content"),
+      WECHAT_NOTIFICATION_AUTO_OPEN_MS,
+    );
+    return () => window.clearTimeout(contentTimer);
+  }, [entryStage]);
+
+  useEffect(() => {
+    if (entryStage !== "content") return;
     const thread = threadRef.current;
     if (!thread) return;
     const frame = window.requestAnimationFrame(() => {
       thread.scrollTo({ top: thread.scrollHeight, behavior: stage > 0 ? "smooth" : "auto" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [stage]);
+  }, [beforeVisibleCount, closingVisibleCount, entryStage, openingVisibleCount, selectedReply, stage]);
 
   useEffect(() => {
-    if (stage !== 3) return;
-    const decisionTimer = window.setTimeout(() => onAdvanceStage(4), 900);
-    return () => window.clearTimeout(decisionTimer);
-  }, [onAdvanceStage, stage]);
+    if (entryStage !== "content" || stage !== 0 || openingReady) return;
+    const previousMessage = openingMessages[openingVisibleCount - 1];
+    if (openingVisibleCount < openingMessages.length) {
+      const revealTimer = window.setTimeout(
+        () => setOpeningVisibleCount((count) => Math.min(count + 1, openingMessages.length)),
+        wechatReadingDelay(previousMessage),
+      );
+      return () => window.clearTimeout(revealTimer);
+    }
+    const readyTimer = window.setTimeout(
+      () => setOpeningReady(true),
+      wechatReadingDelay(previousMessage),
+    );
+    return () => window.clearTimeout(readyTimer);
+  }, [entryStage, openingMessages, openingReady, openingVisibleCount, stage]);
 
-  if (!refuseChoice || !transferChoice) return null;
+  useEffect(() => {
+    if (entryStage !== "content" || stage !== 2) return;
+    if (beforeVisibleCount < beforeMessages.length) {
+      const previousMessage = beforeMessages[beforeVisibleCount - 1];
+      const revealTimer = window.setTimeout(
+        () => setBeforeVisibleCount((count) => Math.min(count + 1, beforeMessages.length)),
+        wechatReadingDelay(previousMessage),
+      );
+      return () => window.clearTimeout(revealTimer);
+    }
+    const advanceTimer = window.setTimeout(
+      () => onAdvanceStage(3),
+      wechatReadingDelay(beforeMessages[beforeMessages.length - 1]),
+    );
+    return () => window.clearTimeout(advanceTimer);
+  }, [beforeMessages, beforeVisibleCount, entryStage, onAdvanceStage, stage]);
+
+  useEffect(() => {
+    if (entryStage !== "content" || stage !== 3) return;
+    if (closingVisibleCount < closingMessages.length) {
+      const previousMessage = closingMessages[closingVisibleCount - 1];
+      const revealTimer = window.setTimeout(
+        () => setClosingVisibleCount((count) => Math.min(count + 1, closingMessages.length)),
+        wechatReadingDelay(previousMessage),
+      );
+      return () => window.clearTimeout(revealTimer);
+    }
+    const advanceTimer = window.setTimeout(
+      () => onAdvanceStage(4),
+      wechatReadingDelay(closingMessages[closingMessages.length - 1]),
+    );
+    return () => window.clearTimeout(advanceTimer);
+  }, [closingMessages, closingVisibleCount, entryStage, onAdvanceStage, stage]);
+
+  const expectedChoiceIds = ["wechat-refuse", "wechat-small-transfer", "wechat-transfer"];
+  if (!scenario || choices.length !== 3 || !expectedChoiceIds.every((id) => choices.some((choice) => choice.id === id))) return null;
+  const activeScenario = scenario;
+
+  function renderScenarioMessages(messages: typeof activeScenario.openingMessages) {
+    return messages.map((message) => {
+      if (message.kind === "system") {
+        return <div className="wechat-system wechat-reveal" key={message.id}>{message.text}</div>;
+      }
+
+      if (message.kind === "outgoing") {
+        return (
+          <div className="wechat-message outgoing wechat-reveal" key={message.id}>
+            <div className="wechat-bubble"><span>{message.text}</span></div>
+            <span className="wechat-my-avatar" aria-hidden="true">
+              <Image src="/wechat-user-avatar-v1.png" alt="" width={1254} height={1254} unoptimized />
+            </span>
+          </div>
+        );
+      }
+
+      const participantIndex = activeScenario.participants.findIndex((participant) => participant.id === message.senderId);
+      const participant = activeScenario.participants[participantIndex];
+      if (!participant) return null;
+
+      if (message.kind === "image" && message.imageSrc && message.alt) {
+        return (
+          <div className="wechat-message incoming wechat-reveal" key={message.id}>
+            <span
+              className={`wechat-contact-avatar wechat-scenario-avatar ${participantIndex === 0 ? "primary" : "secondary"}`}
+              aria-hidden="true"
+            >
+              {participant.avatarLabel}
+            </span>
+            <div className="wechat-message-stack">
+              <span className="wechat-message-sender">{participant.name}</span>
+              <div className={`wechat-id-photo ${message.imageAspect === "portrait" ? "portrait" : ""}`}>
+                <Image src={message.imageSrc} alt={message.alt} width={1448} height={1086} unoptimized />
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div className="wechat-message incoming wechat-reveal" key={message.id}>
+          <span
+            className={`wechat-contact-avatar wechat-scenario-avatar ${participantIndex === 0 ? "primary" : "secondary"}`}
+            aria-hidden="true"
+          >
+            {participant.avatarLabel}
+          </span>
+          <div className="wechat-message-stack">
+            <span className="wechat-message-sender">{participant.name}</span>
+            <div className="wechat-bubble"><span>{message.text}</span></div>
+          </div>
+        </div>
+      );
+    });
+  }
+
+  function chooseSkepticalReply(reply: string) {
+    if (entryStage !== "content" || stage !== 0 || selectedReply) return;
+    setSelectedReply(reply);
+    onAdvanceStage(1);
+  }
+
+  if (entryStage !== "content") {
+    const introEvent = event.introEvent ?? event;
+
+    return (
+      <div className={`video-question-stage wechat-question-stage ${entryStage === "notification" ? "has-wechat-notification" : ""}`} aria-live="polite">
+        <div className="caller-row">
+          <span className="caller-avatar">{introEvent.icon}</span>
+          <div>
+            <small>{introEvent.category}</small>
+            <p>{introEvent.caller}</p>
+          </div>
+          <span className="incoming-badge">待判断</span>
+        </div>
+
+        <h2>{introEvent.title}</h2>
+        <p className="scene-copy">{introEvent.scene}</p>
+
+        <div className="choice-list video-question-placeholder" aria-label="微信消息出现前的题目选项">
+          {introEvent.choices.map((choice, index) => (
+            <button
+              type="button"
+              className="choice-button"
+              key={choice.id}
+              disabled
+              tabIndex={-1}
+            >
+              <span className="choice-letter">{String.fromCharCode(65 + index)}</span>
+              <span className="choice-copy">
+                <b>{choice.label}</b>
+                <small>{choice.hint}</small>
+              </span>
+              <span className="choice-arrow">→</span>
+            </button>
+          ))}
+        </div>
+
+        {entryStage === "notification" && (
+          <div className="email-question-notification-layer wechat-question-notification-layer">
+            <button
+              type="button"
+              className="email-notification wechat-message-notification"
+              onClick={() => setEntryStage("content")}
+              aria-label={`打开${scenario.notificationSender}发来的微信消息`}
+            >
+              <div className="email-notification-meta">
+                <span className="email-app-icon wechat-notification-icon" aria-hidden="true">●●</span>
+                <b>微信</b>
+                <small>现在</small>
+              </div>
+              <strong>{scenario.notificationSender}</strong>
+              <p>{scenario.notificationPreview}</p>
+              <span className="notification-open-hint">点击查看 · 5 秒后自动打开</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <IphoneFrame className="wechat-window" time="17:47" battery={76} label="与老同学的微信聊天">
+    <IphoneFrame className="wechat-window" time={scenario.time} battery={scenario.battery} label={scenario.conversationLabel}>
       <header className="wechat-header">
         <span className="wechat-back-icon" aria-hidden="true"><i /></span>
         <div>
-          <strong>早餐李</strong>
+          <strong>{scenario.headerName}</strong>
         </div>
         <span className="wechat-more-icon" aria-hidden="true"><i /><i /><i /></span>
       </header>
 
       <div className="wechat-thread" role="log" aria-live="polite" aria-label="微信聊天消息" ref={threadRef}>
-        <p className="wechat-time">17:47</p>
-        <div className="wechat-system">“早餐李”撤回了一条消息</div>
+        <p className="wechat-time">{scenario.time}</p>
+        {renderScenarioMessages(
+          openingMessages.slice(0, stage >= 4 ? openingMessages.length : openingVisibleCount),
+        )}
 
-        <div className="wechat-message incoming">
-          <span className="wechat-contact-avatar" aria-hidden="true">
-            <Image src="/wechat-id-proof-v1.png" alt="" width={1448} height={1086} unoptimized />
-          </span>
-          <div className="wechat-bubble">
-            <StreamedChatText
-              text={WECHAT_OPENING_MESSAGE}
-              active={stage === 0}
-              instant={stage > 0}
-              onComplete={() => onAdvanceStage(1)}
-            />
-          </div>
-        </div>
-
-        {stage >= 1 && (
+        {stage >= 1 && selectedReply && (
           <div className="wechat-message outgoing wechat-reveal">
             <div className="wechat-bubble">
               <StreamedChatText
-                text={WECHAT_USER_REPLY}
+                text={selectedReply}
                 active={stage === 1}
                 instant={stage > 1}
                 onComplete={() => onAdvanceStage(2)}
@@ -1230,51 +1877,55 @@ function WechatChatScene({
           </div>
         )}
 
-        {stage >= 2 && (
-          <div className="wechat-message incoming wechat-reveal">
-            <span className="wechat-contact-avatar" aria-hidden="true">
-              <Image src="/wechat-id-proof-v1.png" alt="" width={1448} height={1086} unoptimized />
-            </span>
-            <div className="wechat-message-stack">
-              <div className="wechat-bubble">
-                <StreamedChatText
-                  text={WECHAT_PROOF_MESSAGE}
-                  active={stage === 2}
-                  instant={stage > 2}
-                  onComplete={() => onAdvanceStage(3)}
-                  startDelay={360}
-                  pauseAfter={650}
-                />
-              </div>
-              {stage >= 3 && (
-                <div className="wechat-id-photo wechat-reveal">
-                  <Image
-                    src="/wechat-id-proof-v1.png"
-                    alt="对方发来一张已隐藏个人信息的手持证件照片"
-                    width={1448}
-                    height={1086}
-                    unoptimized
-                  />
-                </div>
-              )}
-            </div>
-          </div>
+        {stage >= 2 && renderScenarioMessages(
+          beforeMessages.slice(0, stage >= 3 ? beforeMessages.length : beforeVisibleCount),
+        )}
+
+        {stage >= 3 && renderScenarioMessages(
+          closingMessages.slice(0, stage >= 4 ? closingMessages.length : closingVisibleCount),
         )}
       </div>
 
-      {stage >= 4 && (
-        <div className="wechat-decision wechat-reveal" aria-label="请选择是否转钱">
-          <div className="wechat-transfer-summary">
-            <span>转账给“早餐李”</span>
-            <strong>¥65,000.00</strong>
-          </div>
+      {stage === 0 && openingReady && (
+        <div className="wechat-reply-gate" aria-label="请选择一句回复以继续对话">
+          <p>{scenario.replyPrompt}</p>
           <div>
-            <button type="button" className="wechat-refuse" onClick={() => onChoose(refuseChoice)} aria-label="暂不转账">
-              暂不转账
-            </button>
-            <button type="button" className="wechat-transfer" onClick={() => onChoose(transferChoice)} aria-label="立即转账六万五千元">
-              立即转账
-            </button>
+            {scenario.replyOptions.map((reply, index) => (
+              <button
+                type="button"
+                key={reply.id}
+                onClick={() => chooseSkepticalReply(reply.text)}
+              >
+                <span>{String.fromCharCode(65 + index)}</span>
+                <b>{reply.text}</b>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {stage >= 4 && (
+        <div className="wechat-decision wechat-reveal" aria-label="请选择一种处理方式">
+          <div className="wechat-transfer-summary">
+            <span>{scenario.decisionWaitingText}</span>
+            <strong>选择处理方式</strong>
+          </div>
+          <div className="wechat-decision-options">
+            {choices.map((choice, index) => (
+              <button
+                type="button"
+                className={`wechat-decision-option ${choice.id === "wechat-refuse" ? "wechat-refuse" : choice.id === "wechat-transfer" ? "wechat-transfer" : "wechat-small-transfer"}`}
+                key={choice.id}
+                onClick={() => onChoose(choice)}
+                aria-label={`${choice.label}：${choice.hint}`}
+              >
+                <span className="wechat-choice-letter">{String.fromCharCode(65 + index)}</span>
+                <span>
+                  <b>{choice.label}</b>
+                  <small>{choice.hint}</small>
+                </span>
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -1288,53 +1939,11 @@ function WechatChatScene({
   );
 }
 
-type VoiceDialogueRole = "scammer" | "user";
-
-type VoiceDialogueTurn = {
-  role: VoiceDialogueRole;
-  text: string;
-};
-
-const VOICE_SCAM_DIALOGUE: VoiceDialogueTurn[] = [
-  {
-    role: "scammer",
-    text: "您好。这里是抖音官方风控专员。后台监测到，您上个月操作时误开通了自动续费月度直播会员。为保障您的资金安全、规避电信诈骗风险，我们特地主动致电，和您核实处理。",
-  },
-  {
-    role: "user",
-    text: "我根本没开通过这个服务，那现在要怎么取消？",
-  },
-  {
-    role: "scammer",
-    text: "需要完成身份核验，才能注销扣费协议。稍后我会发送一条核验短信，到您绑定的手机号。短信里会包含 6 位数字验证码。麻烦您把验证码报给我，用来确认是账户本人操作。",
-  },
-  {
-    role: "user",
-    text: "我直接打开抖音 APP，在设置里手动关闭不行吗？",
-  },
-  {
-    role: "scammer",
-    text: "线上页面后台权限受限，没法直接操作注销。我已经把验证码发送给您了。您把数字提供给我，处理完成，就能正常回到抖音处理了。",
-  },
-];
-
 const VOICE_CHOICE_ORDER = [
   "voice-call-cooperate",
   "voice-call-delay",
   "voice-call-official",
 ];
-
-const VOICE_CALL_NUMBER = "133 9348 9218";
-const VOICE_CALL_REGION = "山西 运城";
-const VOICE_AUDIO_SRC = "/speech.mp3";
-const VOICE_AUDIO_WINDOWS = [
-  { start: 5.4, end: 14.85 },
-  { start: 15.2, end: 17.3 },
-  { start: 17.65, end: 27.2 },
-  { start: 27.6, end: 29.85 },
-  { start: 30.5, end: 40.55 },
-] as const;
-const VOICE_AUDIO_START_SECONDS = VOICE_AUDIO_WINDOWS[0].start;
 
 const IOS_HOME_APPS = [
   { id: "calendar", label: "日历", glyph: "15" },
@@ -1359,38 +1968,6 @@ const IOS_HOME_APPS = [
   { id: "translate", label: "翻译", glyph: "文A" },
 ] as const;
 
-const MANDARIN_MALE_VOICE_HINT = /yunxi|yunyang|yunjian|kangkang|li[- _]?mu|eddy|reed|rocko|grandpa|\bmale\b|男声/i;
-const MANDARIN_FEMALE_VOICE_HINT = /xiaoxiao|xiaoyi|tingting|mei[- _]?jia|sandy|shelley|flo|\bfemale\b|女声/i;
-const HIGH_QUALITY_VOICE_HINT = /natural|neural|premium|enhanced|siri|microsoft|google/i;
-
-function voiceLanguageScore(language: string) {
-  const normalized = language.toLowerCase().replaceAll("_", "-");
-  if (normalized === "zh-cn" || normalized.startsWith("zh-cn-")) return 100;
-  if (normalized.startsWith("zh-hans")) return 90;
-  if (normalized.startsWith("zh")) return 60;
-  return 0;
-}
-
-function rankMandarinVoice(voice: SpeechSynthesisVoice, role: VoiceDialogueRole) {
-  const identity = `${voice.name} ${voice.voiceURI}`;
-  const roleHint = role === "scammer" ? MANDARIN_MALE_VOICE_HINT : MANDARIN_FEMALE_VOICE_HINT;
-  return voiceLanguageScore(voice.lang)
-    + (roleHint.test(identity) ? 40 : 0)
-    + (HIGH_QUALITY_VOICE_HINT.test(identity) ? 12 : 0)
-    + (voice.localService ? 3 : 0)
-    + (voice.default ? 2 : 0);
-}
-
-function chooseMandarinVoice(
-  voices: SpeechSynthesisVoice[],
-  role: VoiceDialogueRole,
-  excludedVoice?: SpeechSynthesisVoice | null,
-) {
-  const available = voices.filter((voice) => voice.voiceURI !== excludedVoice?.voiceURI);
-  const mainlandMandarin = available.filter((voice) => voiceLanguageScore(voice.lang) >= 90);
-  return [...mainlandMandarin].sort((left, right) => rankMandarinVoice(right, role) - rankMandarinVoice(left, role))[0] ?? null;
-}
-
 const IOS_DOCK_APPS = [
   { id: "phone", label: "电话", glyph: "" },
   { id: "safari", label: "Safari", glyph: "◢" },
@@ -1399,76 +1976,85 @@ const IOS_DOCK_APPS = [
 ] as const;
 
 function VoiceCallScene({
+  event,
   choices,
   onChoose,
 }: {
+  event: ResolvedEvent;
   choices: Array<ResolvedChoice | BossChoice>;
   onChoose: (choice: ResolvedChoice | BossChoice) => void;
 }) {
+  const voiceScenario = event.voiceScenario;
   const audioChoices = choices
     .filter((choice) => choice.id.startsWith("voice-call-"))
     .sort((left, right) => VOICE_CHOICE_ORDER.indexOf(left.id) - VOICE_CHOICE_ORDER.indexOf(right.id));
   const [callStage, setCallStage] = useState<
-    "ringing" | "playing" | "decision" | "choice-speaking" | "choice-error"
-  >("ringing");
+    "question" | "ringing" | "playing" | "decision"
+  >("question");
   const [activeTurn, setActiveTurn] = useState(-1);
   const [activeTurnCharacterCount, setActiveTurnCharacterCount] = useState(0);
   const [visibleTurnCount, setVisibleTurnCount] = useState(0);
   const [audioError, setAudioError] = useState<string | null>(null);
-  const [selectedChoice, setSelectedChoice] = useState<ResolvedChoice | BossChoice | null>(null);
-  const [choiceAudioError, setChoiceAudioError] = useState<string | null>(null);
   const sequenceId = useRef(0);
   const dialogueAudioRef = useRef<HTMLAudioElement>(null);
   const dialogueSyncFrame = useRef<number | null>(null);
-  const choiceRunId = useRef(0);
-  const choiceWatchdog = useRef<number | null>(null);
-  const choiceUtterance = useRef<SpeechSynthesisUtterance | null>(null);
-  const pendingChoice = useRef<ResolvedChoice | BossChoice | null>(null);
   const choiceLocked = useRef(false);
-  const choiceAttemptBusy = useRef(false);
-  const settlementSent = useRef(false);
-  const unmounted = useRef(false);
   const dialogueLogRef = useRef<HTMLDivElement>(null);
-  const availableVoices = useRef<SpeechSynthesisVoice[]>([]);
-  const dialogueVoices = useRef<Record<VoiceDialogueRole, SpeechSynthesisVoice | null>>({
-    scammer: null,
-    user: null,
-  });
   const voiceFinished = useRef(false);
+  const playingTurnIndex = useRef(0);
+  const incomingTimer = useRef<number | null>(null);
+  const phoneRingtoneRef = useRef<HTMLAudioElement | null>(null);
+
+  function stopPhoneRingtone() {
+    const ringtone = phoneRingtoneRef.current;
+    if (!ringtone) return;
+    ringtone.pause();
+    ringtone.currentTime = 0;
+  }
+
+  useEffect(() => {
+    const ringtone = new Audio("/phone-ringtone.mp3");
+    ringtone.loop = true;
+    ringtone.preload = "auto";
+    ringtone.volume = 0.85;
+    phoneRingtoneRef.current = ringtone;
+
+    incomingTimer.current = window.setTimeout(() => {
+      setCallStage((stage) => stage === "question" ? "ringing" : stage);
+      void ringtone.play().catch(() => {
+        // Some browsers require another user gesture before allowing sound.
+      });
+    }, 1_000);
+
+    return () => {
+      if (incomingTimer.current !== null) window.clearTimeout(incomingTimer.current);
+      stopPhoneRingtone();
+      phoneRingtoneRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const log = dialogueLogRef.current;
     if (!log) return;
     log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
-  }, [activeTurnCharacterCount, selectedChoice?.id, visibleTurnCount]);
+  }, [activeTurnCharacterCount, visibleTurnCount]);
 
   useEffect(() => {
-    if (!("speechSynthesis" in window)) return;
-    const loadVoices = () => {
-      const voices = window.speechSynthesis.getVoices();
-      availableVoices.current = voices;
-      dialogueVoices.current.user = chooseMandarinVoice(voices, "user");
-    };
-    loadVoices();
-    window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
-    return () => window.speechSynthesis.removeEventListener("voiceschanged", loadVoices);
-  }, []);
-
-  useEffect(() => {
-    unmounted.current = false;
     return () => {
-      unmounted.current = true;
       sequenceId.current += 1;
-      choiceRunId.current += 1;
       voiceFinished.current = true;
       stopDialogueSync();
       stopDialogueAudio();
-      clearChoiceAttempt();
-      window.speechSynthesis?.cancel();
     };
   }, []);
 
-  if (audioChoices.length === 0) return null;
+  if (!voiceScenario || audioChoices.length === 0 || voiceScenario.dialogue.length === 0) return null;
+  const activeVoiceScenario = voiceScenario;
+  const voiceDialogue = activeVoiceScenario.dialogue;
+  const usesSplitAudio = voiceDialogue.every((turn) => Boolean(turn.audioSrc));
+  const initialAudioSrc = voiceDialogue[0].audioSrc ?? activeVoiceScenario.audioSrc;
+  if (!initialAudioSrc) return null;
+  const voiceAudioStart = voiceDialogue[0].start;
 
   function stopDialogueAudio(reset = true) {
     const audio = dialogueAudioRef.current;
@@ -1476,7 +2062,7 @@ function VoiceCallScene({
     audio.pause();
     if (!reset) return;
     try {
-      audio.currentTime = VOICE_AUDIO_START_SECONDS;
+      audio.currentTime = voiceAudioStart;
     } catch {
       // The browser will seek once the preloaded metadata becomes available.
     }
@@ -1488,25 +2074,13 @@ function VoiceCallScene({
     dialogueSyncFrame.current = null;
   }
 
-  function clearChoiceAttempt() {
-    if (choiceWatchdog.current !== null) window.clearTimeout(choiceWatchdog.current);
-    choiceWatchdog.current = null;
-    if (choiceUtterance.current) {
-      choiceUtterance.current.onend = null;
-      choiceUtterance.current.onerror = null;
-    }
-    choiceUtterance.current = null;
-    choiceAttemptBusy.current = false;
-  }
-
   function finishVoice(sequence: number) {
     if (voiceFinished.current || sequence !== sequenceId.current) return;
     voiceFinished.current = true;
     stopDialogueAudio(false);
-    window.speechSynthesis?.cancel();
     setActiveTurn(-1);
-    setActiveTurnCharacterCount(VOICE_SCAM_DIALOGUE.at(-1)?.text.length ?? 0);
-    setVisibleTurnCount(VOICE_SCAM_DIALOGUE.length);
+    setActiveTurnCharacterCount(voiceDialogue.at(-1)?.text.length ?? 0);
+    setVisibleTurnCount(voiceDialogue.length);
     setAudioError(null);
     setCallStage("decision");
   }
@@ -1514,12 +2088,30 @@ function VoiceCallScene({
   function syncDialogueWithRecording() {
     const audio = dialogueAudioRef.current;
     if (!audio || voiceFinished.current) return;
-    let turnIndex = 0;
-    for (let index = 0; index < VOICE_AUDIO_WINDOWS.length; index += 1) {
-      if (audio.currentTime >= VOICE_AUDIO_WINDOWS[index].start) turnIndex = index;
+
+    if (usesSplitAudio) {
+      const turnIndex = playingTurnIndex.current;
+      const activeWindow = voiceDialogue[turnIndex];
+      if (!activeWindow) return;
+      const progress = Math.min(
+        1,
+        Math.max(0, (audio.currentTime - activeWindow.start) / (activeWindow.end - activeWindow.start)),
+      );
+      setActiveTurn(turnIndex);
+      setActiveTurnCharacterCount(Math.min(
+        activeWindow.text.length,
+        Math.max(1, Math.ceil(activeWindow.text.length * progress)),
+      ));
+      setVisibleTurnCount(turnIndex + 1);
+      return;
     }
-    const activeWindow = VOICE_AUDIO_WINDOWS[turnIndex];
-    const activeText = VOICE_SCAM_DIALOGUE[turnIndex]?.text ?? "";
+
+    let turnIndex = 0;
+    for (let index = 0; index < voiceDialogue.length; index += 1) {
+      if (audio.currentTime >= voiceDialogue[index].start) turnIndex = index;
+    }
+    const activeWindow = voiceDialogue[turnIndex];
+    const activeText = voiceDialogue[turnIndex]?.text ?? "";
     const progress = Math.min(
       1,
       Math.max(0, (audio.currentTime - activeWindow.start) / (activeWindow.end - activeWindow.start)),
@@ -1555,6 +2147,54 @@ function VoiceCallScene({
     setAudioError(message);
   }
 
+  function playSplitDialogueTurn(turnIndex: number, sequence: number) {
+    const audio = dialogueAudioRef.current;
+    const turn = voiceDialogue[turnIndex];
+    if (!audio || !turn?.audioSrc) {
+      failDialogueAudio(sequence, "通话的音频片段未能正常载入，请重新播放。");
+      return;
+    }
+
+    playingTurnIndex.current = turnIndex;
+    setCallStage("playing");
+    setActiveTurn(turnIndex);
+    setActiveTurnCharacterCount(1);
+    setVisibleTurnCount(turnIndex + 1);
+    audio.src = turn.audioSrc;
+    audio.load();
+    audio.volume = 1;
+    audio.playbackRate = 1;
+    try {
+      audio.currentTime = turn.start;
+    } catch {
+      // 元数据载入后，浏览器会从片段开头播放。
+    }
+    void audio.play().catch(() => {
+      failDialogueAudio(sequence, "浏览器阻止了通话音频播放，请点击下方按钮重新播放。");
+    });
+  }
+
+  function handleDialogueAudioEnded() {
+    const sequence = sequenceId.current;
+    if (!usesSplitAudio) {
+      finishVoice(sequence);
+      return;
+    }
+
+    const finishedTurnIndex = playingTurnIndex.current;
+    const finishedTurn = voiceDialogue[finishedTurnIndex];
+    setActiveTurnCharacterCount(finishedTurn?.text.length ?? 0);
+    setVisibleTurnCount(finishedTurnIndex + 1);
+
+    const nextTurnIndex = finishedTurnIndex + 1;
+    if (nextTurnIndex < voiceDialogue.length) {
+      playSplitDialogueTurn(nextTurnIndex, sequence);
+      return;
+    }
+
+    finishVoice(sequence);
+  }
+
   function handleDialogueAudioError() {
     if (callStage !== "playing") return;
     failDialogueAudio(sequenceId.current, "通话音频未能正常播放，请点击下方按钮重新播放。");
@@ -1563,31 +2203,32 @@ function VoiceCallScene({
   function startDialogue() {
     const sequence = sequenceId.current + 1;
     sequenceId.current = sequence;
-    choiceRunId.current += 1;
+    stopPhoneRingtone();
     stopDialogueAudio();
-    clearChoiceAttempt();
-    window.speechSynthesis?.cancel();
     setCallStage("playing");
     setActiveTurn(0);
     setActiveTurnCharacterCount(1);
     setVisibleTurnCount(1);
     setAudioError(null);
-    setSelectedChoice(null);
-    setChoiceAudioError(null);
-    pendingChoice.current = null;
     choiceLocked.current = false;
-    settlementSent.current = false;
     voiceFinished.current = false;
+    playingTurnIndex.current = 0;
 
     const audio = dialogueAudioRef.current;
     if (!audio) {
       failDialogueAudio(sequence, "通话音频尚未载入，请点击下方按钮重新播放。");
       return;
     }
+
+    if (usesSplitAudio) {
+      playSplitDialogueTurn(0, sequence);
+      return;
+    }
+
     audio.volume = 1;
     audio.playbackRate = 1;
     try {
-      audio.currentTime = VOICE_AUDIO_START_SECONDS;
+      audio.currentTime = voiceAudioStart;
     } catch {
       // Preloading normally makes this seek immediate; playback remains usable if it does not.
     }
@@ -1601,159 +2242,97 @@ function VoiceCallScene({
     startDialogue();
   }
 
-  function speakSelectedChoice(choice: ResolvedChoice | BossChoice) {
-    if (unmounted.current || settlementSent.current || choiceAttemptBusy.current) return;
-    const runId = choiceRunId.current + 1;
-    choiceRunId.current = runId;
-    clearChoiceAttempt();
-    window.speechSynthesis?.cancel();
-    choiceAttemptBusy.current = true;
-    setCallStage("choice-speaking");
-    setChoiceAudioError(null);
-
-    if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) {
-      choiceAttemptBusy.current = false;
-      setChoiceAudioError("当前浏览器没有可用的语音引擎，请重试播报这条回复。");
-      setCallStage("choice-error");
-      return;
-    }
-
-    let settled = false;
-    const detachUtterance = () => {
-      if (choiceWatchdog.current !== null) window.clearTimeout(choiceWatchdog.current);
-      choiceWatchdog.current = null;
-      if (choiceUtterance.current) {
-        choiceUtterance.current.onend = null;
-        choiceUtterance.current.onerror = null;
-      }
-      choiceUtterance.current = null;
-      choiceAttemptBusy.current = false;
-    };
-    const failed = () => {
-      if (settled || unmounted.current || runId !== choiceRunId.current || settlementSent.current) return;
-      settled = true;
-      detachUtterance();
-      window.speechSynthesis.cancel();
-      setChoiceAudioError("这条回复没有完整播报，请重新播报后再进入结算。");
-      setCallStage("choice-error");
-    };
-    const completed = () => {
-      if (settled || unmounted.current || runId !== choiceRunId.current || settlementSent.current) return;
-      settled = true;
-      detachUtterance();
-      const submittedChoice = pendingChoice.current;
-      if (!submittedChoice) return;
-      settlementSent.current = true;
-      onChoose(submittedChoice);
-    };
-
-    try {
-      const utterance = new SpeechSynthesisUtterance(choice.label);
-      const voices = availableVoices.current.length > 0
-        ? availableVoices.current
-        : window.speechSynthesis.getVoices();
-      const replyVoice = dialogueVoices.current.user ?? chooseMandarinVoice(voices, "user");
-      dialogueVoices.current.user = replyVoice;
-      utterance.lang = "zh-CN";
-      utterance.voice = replyVoice;
-      utterance.rate = 0.98;
-      utterance.pitch = 1;
-      utterance.volume = 1;
-      utterance.onend = completed;
-      utterance.onerror = failed;
-      choiceUtterance.current = utterance;
-      const maximumReplyDuration = Math.max(8_000, Math.min(24_000, choice.label.length * 360));
-      choiceWatchdog.current = window.setTimeout(failed, maximumReplyDuration);
-      window.speechSynthesis.resume();
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      failed();
-    }
-  }
-
   function chooseVoiceReply(choice: ResolvedChoice | BossChoice) {
-    if (callStage !== "decision" || choiceLocked.current || settlementSent.current) return;
+    if (callStage !== "decision" || choiceLocked.current) return;
     choiceLocked.current = true;
-    pendingChoice.current = choice;
-    setSelectedChoice(choice);
-    speakSelectedChoice(choice);
+    onChoose(choice);
   }
 
-  function retryVoiceReply() {
-    if (callStage !== "choice-error" || !pendingChoice.current || choiceAttemptBusy.current) return;
-    speakSelectedChoice(pendingChoice.current);
-  }
-
-  const activeRole = callStage === "choice-speaking"
-    ? "user"
-    : !audioError && activeTurn >= 0
-      ? VOICE_SCAM_DIALOGUE[activeTurn]?.role
-      : undefined;
-  const roleBoardState = audioError || choiceAudioError
+  const activeRole = !audioError && activeTurn >= 0
+    ? voiceDialogue[activeTurn]?.role
+    : undefined;
+  const roleBoardState = audioError
     ? "dialogue-error"
     : activeRole
       ? `active-${activeRole}`
       : "dialogue-finished";
+  const introEvent = event.introEvent ?? event;
 
   return (
-    <IphoneFrame
-      className={`voice-call-phone ${callStage === "ringing" ? "" : "is-live"}`}
-      time="17:39"
-      battery={38}
-      dark
-      label={`${VOICE_CALL_REGION}号码来电`}
-    >
+    <>
       <audio
         ref={dialogueAudioRef}
         preload="auto"
         onPlay={startDialogueSync}
         onPause={stopDialogueSync}
         onTimeUpdate={syncDialogueWithRecording}
-        onEnded={() => finishVoice(sequenceId.current)}
+        onEnded={handleDialogueAudioEnded}
         onError={handleDialogueAudioError}
+        src={initialAudioSrc}
         hidden
-      >
-        <source src={VOICE_AUDIO_SRC} type="audio/mpeg" />
-      </audio>
-      {callStage === "ringing" ? (
-        <>
-          <div className="voice-call-banner">
+      />
+
+      {callStage === "question" || callStage === "ringing" ? (
+        <div className={`video-question-stage voice-question-stage ${callStage === "ringing" ? "has-voice-call" : ""}`} aria-live="polite">
+          <div className="caller-row">
+            <span className="caller-avatar">{introEvent.icon}</span>
+            <div>
+              <small>{introEvent.category}</small>
+              <p>{introEvent.caller}</p>
+            </div>
+            <span className="incoming-badge">待判断</span>
+          </div>
+
+          <h2>{introEvent.title}</h2>
+          <p className="scene-copy">{introEvent.scene}</p>
+
+          <div className="choice-list video-question-placeholder" aria-label="电话来电出现前的题目选项">
+            {introEvent.choices.map((choice, index) => (
+              <button
+                type="button"
+                className="choice-button"
+                key={choice.id}
+                disabled
+                tabIndex={-1}
+              >
+                <span className="choice-letter">{String.fromCharCode(65 + index)}</span>
+                <span className="choice-copy">
+                  <b>{choice.label}</b>
+                  <small>{choice.hint}</small>
+                </span>
+                <span className="choice-arrow">→</span>
+              </button>
+            ))}
+          </div>
+
+          {callStage === "ringing" && (
+            <div className="voice-question-call-layer">
+              <div className="voice-call-banner" role="dialog" aria-label={`${activeVoiceScenario.region}号码来电`}>
             <span className="voice-caller-avatar" aria-hidden="true"><i /></span>
             <div className="voice-call-copy">
               <div className="voice-call-origin">
                 <span className="voice-sim-badge">主号</span>
-                <small>{VOICE_CALL_REGION}</small>
+                <small>{activeVoiceScenario.region}</small>
               </div>
-              <strong>{VOICE_CALL_NUMBER}</strong>
+              <strong>{activeVoiceScenario.phoneNumber}</strong>
             </div>
             <span className="voice-decline-preview" aria-hidden="true"><i /></span>
             <button type="button" className="voice-answer-button" aria-label="接听来电" onClick={answerCall}>
               <span aria-hidden="true"><i /></span>
             </button>
-          </div>
-
-          <div className="voice-home-screen" aria-hidden="true">
-            <div className="voice-home-grid">
-              {IOS_HOME_APPS.map((app) => (
-                <div className="voice-app-entry" key={app.id}>
-                  <span className={`voice-app voice-app-${app.id}`}><i>{app.glyph}</i></span>
-                  <small>{app.label}</small>
-                </div>
-              ))}
+              </div>
             </div>
-            <div className="voice-page-dots"><i /><i className="current" /></div>
-            <div className="voice-home-search"><i />搜索</div>
-            <div className="voice-ios-dock">
-              {IOS_DOCK_APPS.map((app) => (
-                <span className={`voice-app voice-app-${app.id}`} key={app.id} title={app.label}>
-                  <i>{app.glyph}</i>
-                </span>
-              ))}
-            </div>
-          </div>
-        </>
+          )}
+        </div>
       ) : (
-        <div className="voice-active-call" aria-live="polite">
+        <IphoneFrame
+          className="voice-call-phone is-live"
+          time={activeVoiceScenario.phoneTime}
+          battery={activeVoiceScenario.battery}
+          dark
+          label={`${activeVoiceScenario.region}号码通话中`}
+        >
+          <div className="voice-active-call" aria-live="polite">
           <div className={`voice-role-board ${roleBoardState}`}>
             <div className={`voice-role-person scammer ${activeRole === "scammer" ? "active" : ""}`}>
               <span aria-hidden="true">陌</span>
@@ -1761,22 +2340,22 @@ function VoiceCallScene({
             </div>
             <div className="voice-role-connection">
               <i aria-hidden="true" />
-              <b>{audioError || choiceAudioError ? "连接中断" : "通话中"}</b>
+              <b>{audioError ? "连接中断" : "通话中"}</b>
             </div>
             <div className={`voice-role-person user ${activeRole === "user" ? "active" : ""}`}>
               <span aria-hidden="true">我</span>
               <small>我</small>
             </div>
           </div>
-          <h2>{VOICE_CALL_NUMBER}</h2>
-          <p className="voice-location">中国 · {VOICE_CALL_REGION}</p>
+          <h2>{activeVoiceScenario.phoneNumber}</h2>
+          <p className="voice-location">中国 · {activeVoiceScenario.region}</p>
 
-          <div className={`voice-waveform ${callStage === "decision" || callStage === "choice-error" || audioError ? "stopped" : ""} ${activeRole ? `speaker-${activeRole}` : ""}`} aria-hidden="true">
+          <div className={`voice-waveform ${callStage === "decision" || audioError ? "stopped" : ""} ${activeRole ? `speaker-${activeRole}` : ""}`} aria-hidden="true">
             {Array.from({ length: 18 }, (_, index) => <i key={index} />)}
           </div>
 
           <div className="voice-dialogue-log" aria-label="通话字幕" ref={dialogueLogRef}>
-            {VOICE_SCAM_DIALOGUE.slice(0, visibleTurnCount).map((turn, index) => (
+            {voiceDialogue.slice(0, visibleTurnCount).map((turn, index) => (
               <div
                 className={`voice-dialogue-turn ${turn.role} ${index === activeTurn ? "active" : ""}`}
                 key={`${turn.role}-${index}`}
@@ -1791,12 +2370,6 @@ function VoiceCallScene({
                 </p>
               </div>
             ))}
-            {selectedChoice && (
-              <div className={`voice-dialogue-turn user choice-reply ${callStage === "choice-speaking" ? "active" : ""}`}>
-                <span>我</span>
-                <p>{selectedChoice.label}</p>
-              </div>
-            )}
           </div>
 
           {callStage === "decision" ? (
@@ -1815,19 +2388,6 @@ function VoiceCallScene({
                 ))}
               </div>
             </div>
-          ) : callStage === "choice-speaking" ? (
-            <div className="voice-choice-sending" aria-live="assertive">
-              <i aria-hidden="true" />
-              <div>
-                <b>正在发送你的语音回复</b>
-                <small>回复结束后继续</small>
-              </div>
-            </div>
-          ) : callStage === "choice-error" ? (
-            <button type="button" className="voice-retry-button choice-retry-button" onClick={retryVoiceReply}>
-              <span>重新播报这条回复</span>
-              <small>{choiceAudioError}</small>
-            </button>
           ) : (
             audioError ? (
               <button type="button" className="voice-retry-button" onClick={startDialogue}>
@@ -1839,8 +2399,9 @@ function VoiceCallScene({
             )
           )}
         </div>
+        </IphoneFrame>
       )}
-    </IphoneFrame>
+    </>
   );
 }
 

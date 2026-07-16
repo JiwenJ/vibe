@@ -4,6 +4,7 @@ import type {
   BossOutcome,
   PersonaKey,
 } from "../../game-data";
+import { bossLossForOutcome } from "../../boss-economy.ts";
 
 const ZERO_TRAITS: AxisScores = { evidence: 0, social: 0, observe: 0 };
 const OUTCOMES: BossOutcome[] = ["counter", "contain", "fall"];
@@ -50,16 +51,6 @@ function shuffled<T>(items: T[]): T[] {
     [copy[index], copy[target]] = [copy[target], copy[index]];
   }
   return copy;
-}
-
-function lossFor(outcome: BossOutcome, balance: number): number {
-  if (outcome === "counter") return 0;
-
-  const ratio = outcome === "contain" ? 0.2 : 0.7;
-  const minimum = outcome === "contain" ? 5_000 : 45_000;
-  const maximum = outcome === "contain" ? 35_000 : 70_000;
-  const rounded = Math.round((balance * ratio) / 1_000) * 1_000;
-  return -Math.min(maximum, Math.max(minimum, rounded));
 }
 
 /**
@@ -120,7 +111,7 @@ export function normalizeGeneratedBoss(
       hint: textField(value, "hint", 72, `${path}.hint`),
       result: textField(value, "result", 260, `${path}.result`),
       tip: textField(value, "tip", 180, `${path}.tip`),
-      delta: lossFor(bossOutcome, balance),
+      delta: bossLossForOutcome(bossOutcome, balance),
       traits: ZERO_TRAITS,
       bossOutcome,
       ending: textField(value, "ending", 72, `${path}.ending`),

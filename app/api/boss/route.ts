@@ -14,7 +14,7 @@ import {
 const DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
 const DEFAULT_MODEL = "deepseek-v4-flash";
 const REQUEST_TIMEOUT_MS = 45_000;
-const RUN_SCENE_TYPES: Array<Exclude<SceneType, "boss">> = ["choice", "video", "audio", "chat", "sms"];
+const RUN_SCENE_TYPES: Array<Exclude<SceneType, "boss">> = ["choice", "video", "audio", "chat", "sms", "email"];
 
 type RunHistoryItem = {
   day: number;
@@ -83,7 +83,7 @@ function normalizeContext(raw: unknown): BossGenerationContext | null {
     ? raw.marks.filter((mark): mark is MarkId => typeof mark === "string" && mark in MARK_META).slice(0, 2)
     : [];
   const history = Array.isArray(raw.history)
-    ? raw.history.slice(-7).flatMap((item): RunHistoryItem[] => {
+    ? raw.history.slice(0, 6).flatMap((item): RunHistoryItem[] => {
         if (!isRecord(item)) return [];
         const title = limitedText(item.title, 80);
         const choice = limitedText(item.choice, 100);
@@ -92,7 +92,7 @@ function normalizeContext(raw: unknown): BossGenerationContext | null {
           ? item.sceneType as Exclude<SceneType, "boss">
           : "choice";
         return [{
-          day: Math.round(finiteNumber(item.day, 1, 1, 7)),
+          day: Math.round(finiteNumber(item.day, 1, 1, 6)),
           sceneType,
           title,
           choice,
@@ -136,11 +136,11 @@ function buildPrompts(context: BossGenerationContext) {
     history: context.history,
   };
 
-  const system = `你是中文反诈轻肉鸽游戏《完蛋！我被骗子包围了！》的首席剧情设计师。
-请根据玩家前七天真实表现，生成一个只属于本局的第八天诈骗 Boss。Boss 必须精准攻击人格盲区，同时保持真实反诈教育价值和荒诞黑色幽默。
+  const system = `你是中文反诈轻肉鸽游戏《孤注一掷》的首席剧情设计师。
+请根据玩家前六天真实表现，生成一个只属于本局的第八天诈骗 Boss。第七天不会作为生成依据。Boss 必须精准攻击人格盲区，同时保持真实反诈教育价值和荒诞黑色幽默。
 
 严格要求：
-1. 生成一个现代、可信、可发生的复合型骗局，不要复述前七天任一事件，也不要照搬固定人格 Boss。
+1. 生成一个现代、可信、可发生的复合型骗局，不要复述前六天任一事件，也不要照搬固定人格 Boss。
 2. 不得提到 AI、模型、人格代码、分数或“系统知道玩家选择”。
 3. 三个选项表面上都要有诱惑力，文案不能直接泄露正确答案。
 4. bossOutcome 必须且只能各出现一次：counter（换独立渠道核验并反杀）、contain（守住关键边界但产生部分损失）、fall（落入人格盲区并遭受重损）。

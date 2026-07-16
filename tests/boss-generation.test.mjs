@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { bossLossForOutcome } from "../app/boss-economy.ts";
 import {
   GeneratedBossError,
   normalizeWithSingleRepair,
@@ -123,4 +124,13 @@ test("a complete response still validates directly", () => {
     new Set(boss.choices.map((choice) => choice.bossOutcome)),
     new Set(["counter", "contain", "fall"]),
   );
+});
+
+test("Boss losses are repriced from the balance that actually enters day eight", () => {
+  assert.equal(bossLossForOutcome("counter", 29_000), 0);
+  assert.equal(bossLossForOutcome("contain", 29_000), -6_000);
+  assert.equal(bossLossForOutcome("fall", 29_000), -29_000);
+  assert.equal(bossLossForOutcome("contain", 94_000), -19_000);
+  assert.equal(bossLossForOutcome("fall", 94_000), -66_000);
+  assert.equal(bossLossForOutcome("fall", 0), 0);
 });

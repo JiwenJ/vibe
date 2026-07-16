@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import "./globals.css";
 
-const title = "完蛋！我被骗子包围了！";
-const description = "带着 10 万元穿过 7 个真假事件，第 8 天迎战为你的性格定制的诈骗 Boss，解锁 8 种反诈人格。";
+const title = "孤注一掷";
+const description = "带着 10 万元穿过 7 个真假事件，第 8 天迎战为你的性格定制的诈骗 Boss，并根据整局表现解锁专属反诈人格。";
 
 export async function generateMetadata(): Promise<Metadata> {
   const requestHeaders = await headers();
