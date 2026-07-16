@@ -31,6 +31,17 @@ export const MARK_META: Record<MarkId, { icon: string; name: string; description
 
 export type TruthKind = "scam" | "genuine";
 
+export type SceneType = "choice" | "video" | "audio" | "chat" | "sms" | "boss";
+
+export const SCENE_TYPE_LABELS: Record<SceneType, string> = {
+  choice: "选择题",
+  video: "视频题",
+  audio: "音频题",
+  chat: "聊天题",
+  sms: "短信题",
+  boss: "Boss 题",
+};
+
 type ChoiceOutcome = {
   result: string;
   tip: string;
@@ -62,6 +73,7 @@ type ForcedCost = {
 
 export type EventTemplate = {
   id: string;
+  sceneType: Exclude<SceneType, "boss">;
   icon: string;
   category: string;
   title: string;
@@ -85,6 +97,7 @@ export type ResolvedChoice = {
 
 export type ResolvedEvent = {
   id: string;
+  sceneType: Exclude<SceneType, "boss">;
   icon: string;
   category: string;
   caller: string;
@@ -105,6 +118,7 @@ export type BossChoice = ResolvedChoice & {
 
 export type BossEvent = {
   id: string;
+  sceneType: "boss";
   icon: string;
   category: string;
   caller: string;
@@ -123,7 +137,6 @@ export type Persona = {
   strength: string;
   blindSpot: string;
   quote: string;
-  boss: BossEvent;
 };
 
 const axis = (evidence: number, social: number, observe: number): AxisScores => ({
@@ -146,9 +159,208 @@ const genericTips = {
   payment: "小额试单、保证金和安全账户都不能证明交易真实。",
 };
 
+const VIDEO_CALL_SCAM_TEMPLATE: EventTemplate = {
+  id: "video-call-scam",
+  sceneType: "video",
+  icon: "📹",
+  category: "微信视频",
+  title: "脸和声音都很熟，收款卡却不熟",
+  grayEligible: false,
+  variants: {
+    scam: {
+      truthLabel: "真相 · 冒充熟人视频诈骗",
+      caller: "视频里的朋友",
+      setup: "朋友突然发起微信视频，声称正在医院，需要你立刻把手术押金转到另一个账户。",
+      signals: ["视频只允许对方单向说话", "收款人并非本人或医院", "对方要求不要告诉其他家人"],
+      noise: ["视频里的脸和声音都很熟悉", "对方能说出家庭成员姓名", "来电来自熟人的原微信账号"],
+    },
+    genuine: {
+      truthLabel: "真相 · 真实家人求助",
+      caller: "正在医院的朋友",
+      setup: "朋友从医院发起视频，希望你协助处理手术缴费。",
+      signals: ["家庭群里其他亲属能确认位置", "医院公开电话可查询登记", "费用可以直接付到医院官方渠道"],
+      noise: ["视频画面同样断断续续", "对方同样要求尽快处理", "使用的是陌生收款渠道"],
+    },
+  },
+  choices: [
+    {
+      id: "video-call-refuse",
+      label: "不转钱，另行核验",
+      hint: "联系其他家人和医院公开电话",
+      traits: axis(1, 1, -1),
+      outcomes: {
+        scam: o(0, "你没有转钱。通过其他渠道联系后，真正的朋友很快回复：他的微信刚刚被盗，视频也不是实时拍摄。", "视频中的脸和声音都可能被伪造或盗用，转账前应通过另一条现实渠道核验。", { mark: "socialAudit" }),
+        genuine: o(0, "家人与医院都确认了情况，你改用医院官方缴费入口处理。", genericTips.identity),
+      },
+    },
+    {
+      id: "video-call-transfer",
+      label: "按视频要求转钱",
+      hint: "相信熟悉的脸和声音",
+      traits: axis(-1, -1, 1),
+      outcomes: {
+        scam: o(-65_000, "熟悉的脸一直催你快一点。六万五千元到账后，视频立即中断，真正的朋友随后发来账号被盗的提醒。", "视频画面不能单独证明身份；陌生收款账户、保密要求和紧急转账同时出现时，应立即停止。", { mark: "deviceExposed" }),
+        genuine: o(-25_000, "求助真实，但直接转入个人账户仍让这笔钱离开了余额。", genericTips.payment),
+      },
+    },
+  ],
+};
+
+const SMS_PHISHING_TEMPLATE: EventTemplate = {
+  id: "sms-phishing",
+  sceneType: "sms",
+  icon: "✉️",
+  category: "陌生短信",
+  title: "一条短信，正催你把账户交出去",
+  grayEligible: false,
+  variants: {
+    scam: {
+      truthLabel: "真相 · 仿冒账户异常短信",
+      caller: "1069 8517 2046",
+      setup: "一条陌生短信声称你的支付账户存在异常登录，要求在三十分钟内点击链接完成验证。",
+      signals: ["链接域名与官方域名不一致", "官方 App 内没有风险提醒", "短信以停用账户制造紧迫感"],
+      noise: ["短信准确写出了你的姓氏", "号码以常见服务号段开头", "页面外观与官方账户中心高度相似"],
+    },
+    genuine: {
+      truthLabel: "真相 · 官方账户提醒",
+      caller: "账户安全中心",
+      setup: "官方服务发送账户风险提醒，并建议你自行打开 App 查看。",
+      signals: ["官方 App 同步出现风险提醒", "短信不包含外部链接", "处理过程不要求转账"],
+      noise: ["短信同样要求尽快处理", "号码是陌生服务号", "提醒包含部分账户信息"],
+    },
+  },
+  choices: [
+    {
+      id: "sms-back",
+      label: "返回短信列表",
+      hint: "不打开陌生短信中的链接",
+      traits: axis(1, -1, -1),
+      outcomes: {
+        scam: o(0, "你返回了短信列表，没有打开陌生链接。随后从官方 App 查看，账户一切正常。", "遇到异常提醒，应退出短信并自行打开官方 App 或官网核验。"),
+        genuine: o(0, "你返回短信列表，并从官方 App 找到了同一条风险提醒。", genericTips.channel),
+      },
+    },
+    {
+      id: "sms-link",
+      label: "点击短信中的账户验证链接",
+      hint: "进入页面解除所谓账户风险",
+      traits: axis(-1, -1, 1),
+      outcomes: {
+        scam: o(-70_000, "仿冒页面先收走了你的账户信息，又以“解除风控”为名完成转账。验证结束，骗子也结束了联系。", "陌生短信中的蓝色链接不是官方凭证；不要在链接页面填写验证码、密码或完成转账。", { mark: "infoLeak" }),
+        genuine: o(0, "链接跳回官方 App，没有要求填写敏感信息或转账。", genericTips.channel),
+      },
+    },
+  ],
+};
+
+const WECHAT_SCAM_TEMPLATE: EventTemplate = {
+  id: "wechat-scam",
+  sceneType: "chat",
+  icon: "💬",
+  category: "微信求助",
+  title: "身份证是真的，借钱的人可不一定",
+  grayEligible: false,
+  variants: {
+    scam: {
+      truthLabel: "真相 · 冒充熟人借款",
+      caller: "许久没联系的同学",
+      setup: "一位老同学突然在微信里求助，声称家人生病，需要你马上转一笔住院押金。",
+      signals: ["对方拒绝语音或视频核验", "收款账户并非同学本人", "所谓身份证照片无法证明当前聊天者身份"],
+      noise: ["头像和朋友圈都与本人一致", "照片中的证件信息看起来完整", "对方知道你们共同读书时的细节"],
+    },
+    genuine: {
+      truthLabel: "真相 · 真实同学求助",
+      caller: "正在医院的老同学",
+      setup: "老同学因家人住院联系你，希望你协助处理缴费。",
+      signals: ["原手机号码回拨后由本人接听", "医院公开电话可以核对病区", "费用可直接付到医院官方渠道"],
+      noise: ["对方同样非常着急", "聊天来自一个新设备", "身份证照片来自临时拍摄"],
+    },
+  },
+  choices: [
+    {
+      id: "wechat-refuse",
+      label: "不转钱，退出聊天",
+      hint: "证件照不能代替实时身份核验",
+      traits: axis(1, -1, -1),
+      outcomes: {
+        scam: o(0, "你没有转钱。拨打通讯录里的原号码后，真同学确认微信账号刚刚被盗。", "身份证照片只能证明照片里的人存在，不能证明正在聊天的人就是本人。"),
+        genuine: o(0, "你没有直接转账，而是通过原号码确认后改用医院官方缴费渠道。", genericTips.identity),
+      },
+    },
+    {
+      id: "wechat-transfer",
+      label: "转钱救急",
+      hint: "相信对方发来的手持证件照",
+      traits: axis(-1, -1, 1),
+      outcomes: {
+        scam: o(-65_000, "手持证件照让你放下戒心。转账到账后，对方删除了好友，真同学随后发来账号被盗提醒。", "熟人线上借款应通过原手机号、视频或共同联系人交叉核验，照片和聊天记录都可能被盗用。", { mark: "infoLeak" }),
+        genuine: o(-20_000, "求助真实，但直接转入个人账户仍让这笔钱离开了余额。", genericTips.identity),
+      },
+    },
+  ],
+};
+
+const VOICE_CALL_SCAM_TEMPLATE: EventTemplate = {
+  id: "voice-call-scam",
+  sceneType: "audio",
+  icon: "☎️",
+  category: "会员退订来电",
+  title: "取消自动续费，为什么要先报验证码",
+  grayEligible: false,
+  variants: {
+    scam: {
+      truthLabel: "真相 · 冒充平台风控索要验证码",
+      caller: "自称抖音官方风控专员的陌生来电",
+      setup: "对方声称你误开通了自动续费直播会员，只有把短信验证码报给他才能注销扣费协议。",
+      signals: ["客服主动索要短信验证码", "对方阻止你在 App 内自行处理", "所谓后台权限无法从官方入口核验"],
+      noise: ["对方准确说出账号和手机号尾号", "话术反复强调保障资金安全", "来电声称能立即关闭自动续费"],
+    },
+    genuine: {
+      truthLabel: "真相 · 平台会员状态提醒",
+      caller: "平台官方会员服务",
+      setup: "平台提醒你检查会员状态，并明确要求自行从 App 设置页处理。",
+      signals: ["App 内能看到同一条会员记录", "客服不索要验证码", "挂断后仍可从官方入口处理"],
+      noise: ["来电同样提到自动续费", "对方掌握部分账号信息", "提醒同样要求尽快核对"],
+    },
+  },
+  choices: [
+    {
+      id: "voice-call-cooperate",
+      label: "细节都对上了，配合流程更省事省心",
+      hint: "把 6 位短信验证码报给对方",
+      traits: axis(-1, -1, 1),
+      outcomes: {
+        scam: o(-65_000, "验证码刚报完，对方就登录了你的账户并完成一连串支付。所谓会员没有取消，六万五千元却先离开了余额。", "短信验证码等同于一次性钥匙；任何来电客服都不应要求你口述验证码。", { mark: "infoLeak" }),
+        genuine: o(0, "官方客服明确拒绝接收验证码，并引导你回到 App 内自行处理。", genericTips.channel),
+      },
+    },
+    {
+      id: "voice-call-delay",
+      label: "问问能不能延后半小时核验，先翻翻自己的订单记录",
+      hint: "暂不提供验证码，先检查现有账单",
+      traits: axis(1, -1, 1),
+      outcomes: {
+        scam: o(0, "你没有报出验证码。订单记录里根本没有所谓直播会员，对方却不断催你回到电话，骗局因此露出破绽。", "拖延可以争取判断时间，但应尽快挂断，并通过独立找到的官方入口核验。"),
+        genuine: o(0, "订单记录显示确有会员状态提醒，你仍未向来电者提供任何验证码。", genericTips.channel),
+      },
+    },
+    {
+      id: "voice-call-official",
+      label: "先独自在软件内找官方入口核对相关订单",
+      hint: "挂断来电，从 App 设置与账单独立核验",
+      traits: axis(1, 1, -1),
+      outcomes: {
+        scam: o(0, "你挂断电话，在 App 会员与账单页面都没找到自动续费记录。官方入口随后确认这通风控来电是假的。", "会员、扣费和订单问题，应从你自行打开的 App 或官网处理，不要沿用来电者提供的核验流程。", { mark: "socialAudit" }),
+        genuine: o(0, "你从 App 官方入口找到了会员记录，并在设置中自行完成处理。", genericTips.channel, { mark: "socialAudit" }),
+      },
+    },
+  ],
+};
+
 export const EVENT_TEMPLATES: EventTemplate[] = [
   {
     id: "refund",
+    sceneType: "choice",
     icon: "🎧",
     category: "客服退款",
     title: "深夜退款，比前任回消息还快",
@@ -204,6 +416,7 @@ export const EVENT_TEMPLATES: EventTemplate[] = [
   },
   {
     id: "leader-order",
+    sceneType: "choice",
     icon: "🦀",
     category: "临时采购",
     title: "组织现在急需六箱帝王蟹",
@@ -260,6 +473,7 @@ export const EVENT_TEMPLATES: EventTemplate[] = [
   },
   {
     id: "romance",
+    sceneType: "choice",
     icon: "💍",
     category: "亲密关系",
     title: "爱是真的，机票差额也是真的贵",
@@ -316,6 +530,7 @@ export const EVENT_TEMPLATES: EventTemplate[] = [
   },
   {
     id: "investment",
+    sceneType: "choice",
     icon: "📈",
     category: "投资理财",
     title: "最后一班财富自由列车",
@@ -371,6 +586,7 @@ export const EVENT_TEMPLATES: EventTemplate[] = [
   },
   {
     id: "express",
+    sceneType: "choice",
     icon: "📦",
     category: "快递理赔",
     title: "你的空气炸锅在半路壮烈牺牲",
@@ -429,6 +645,7 @@ export const EVENT_TEMPLATES: EventTemplate[] = [
   },
   {
     id: "safe-account",
+    sceneType: "choice",
     icon: "🚨",
     category: "账户异常",
     title: "你的银行卡涉嫌一桩你没听说过的大案",
@@ -485,6 +702,7 @@ export const EVENT_TEMPLATES: EventTemplate[] = [
   },
   {
     id: "friend-loan",
+    sceneType: "choice",
     icon: "🧑‍🤝‍🧑",
     category: "熟人借款",
     title: "换了头像，但没换我们坚固的友谊",
@@ -541,6 +759,7 @@ export const EVENT_TEMPLATES: EventTemplate[] = [
   },
   {
     id: "prize",
+    sceneType: "choice",
     icon: "🎁",
     category: "活动中奖",
     title: "恭喜你成为第 88,888 位幸运观众",
@@ -599,6 +818,7 @@ export const EVENT_TEMPLATES: EventTemplate[] = [
   },
   {
     id: "part-time",
+    sceneType: "choice",
     icon: "⌨️",
     category: "网络兼职",
     title: "动动手指，月入过万，老板先给你鼓掌",
@@ -654,6 +874,7 @@ export const EVENT_TEMPLATES: EventTemplate[] = [
   },
   {
     id: "game-trade",
+    sceneType: "choice",
     icon: "🎮",
     category: "游戏交易",
     title: "绝版账号骨折价，今天不买明天退坑",
@@ -712,6 +933,7 @@ export const EVENT_TEMPLATES: EventTemplate[] = [
   },
   {
     id: "deepfake",
+    sceneType: "choice",
     icon: "🎭",
     category: "AI 换脸",
     title: "脸是他的，声音是他的，钱想进别人的卡",
@@ -768,6 +990,7 @@ export const EVENT_TEMPLATES: EventTemplate[] = [
   },
   {
     id: "rent",
+    sceneType: "choice",
     icon: "🏠",
     category: "租房缴费",
     title: "房东换了收款卡，还顺便换了语气",
@@ -880,6 +1103,7 @@ function resolveEvent(
 
   return {
     id: template.id,
+    sceneType: template.sceneType,
     icon: template.icon,
     category: template.category,
     caller: variant.caller,
@@ -899,13 +1123,14 @@ export function createRun(rng: () => number = Math.random): {
   grayCount: number;
 } {
   const golden = rng() < 0.4;
-  const genuineCount = drawGenuineCount(rng);
+  const genuineCount = Math.min(drawGenuineCount(rng), 2);
   const grayCount = rng() < 0.5 ? 1 : 2;
+  const choiceCount = 2;
   let selected: EventTemplate[] = [];
 
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    const candidate = shuffle(EVENT_TEMPLATES, rng).slice(0, 6);
-    const hasGrayPool = candidate.filter((template) => template.grayEligible).length >= 2;
+    const candidate = shuffle(EVENT_TEMPLATES, rng).slice(0, choiceCount);
+    const hasGrayPool = candidate.filter((template) => template.grayEligible).length >= grayCount;
     const hasForcedCost = candidate.some((template) => template.forcedCost);
     if (hasGrayPool && (golden || hasForcedCost)) {
       selected = candidate;
@@ -913,7 +1138,7 @@ export function createRun(rng: () => number = Math.random): {
     }
   }
 
-  if (selected.length !== 6) {
+  if (selected.length !== choiceCount) {
     throw new Error("无法生成满足约束的事件组");
   }
 
@@ -925,7 +1150,7 @@ export function createRun(rng: () => number = Math.random): {
     : forcedCandidates[Math.floor(rng() * forcedCandidates.length)].index;
   const genuineIndices = new Set<number>();
   if (forcedIndex >= 0) genuineIndices.add(forcedIndex);
-  for (const index of shuffle([0, 1, 2, 3, 4, 5], rng)) {
+  for (const index of shuffle(selected.map((_, index) => index), rng)) {
     if (genuineIndices.size >= genuineCount) break;
     genuineIndices.add(index);
   }
@@ -940,7 +1165,7 @@ export function createRun(rng: () => number = Math.random): {
     ).slice(0, grayCount),
   );
 
-  const events = selected.map((template, index) =>
+  const choiceEvents = selected.map((template, index) =>
     resolveEvent(
       template,
       genuineIndices.has(index) ? "genuine" : "scam",
@@ -950,48 +1175,23 @@ export function createRun(rng: () => number = Math.random): {
     ),
   );
 
+  const audioEvent = resolveEvent(VOICE_CALL_SCAM_TEMPLATE, "scam", false, false, rng);
+  const smsEvent = resolveEvent(SMS_PHISHING_TEMPLATE, "scam", false, false, rng);
+  const chatEvent = resolveEvent(WECHAT_SCAM_TEMPLATE, "scam", false, false, rng);
+  const dayOneVideoEvent = resolveEvent(VIDEO_CALL_SCAM_TEMPLATE, "scam", false, false, rng);
+  const daySevenVideoEvent = resolveEvent(VIDEO_CALL_SCAM_TEMPLATE, "scam", false, false, rng);
+  const events = [
+    dayOneVideoEvent,
+    smsEvent,
+    chatEvent,
+    audioEvent,
+    choiceEvents[0],
+    choiceEvents[1],
+    daySevenVideoEvent,
+  ];
+
   return { events, golden, genuineCount, grayCount };
 }
-
-const bossChoice = (
-  id: string,
-  label: string,
-  hint: string,
-  result: string,
-  tip: string,
-  delta: number,
-  bossOutcome: BossOutcome,
-  ending: string,
-): BossChoice => ({
-  id,
-  label,
-  hint,
-  result,
-  tip,
-  delta,
-  traits: axis(0, 0, 0),
-  bossOutcome,
-  ending,
-});
-
-const boss = (
-  id: string,
-  icon: string,
-  category: string,
-  caller: string,
-  title: string,
-  scene: string,
-  choices: BossChoice[],
-): BossEvent => ({
-  id,
-  icon,
-  category,
-  caller,
-  title,
-  scene,
-  truthLabel: "真相 · 针对你盲区设计的骗局",
-  choices,
-});
 
 export const PERSONAS: Record<PersonaKey, Persona> = {
   EDC: {
@@ -1001,15 +1201,6 @@ export const PERSONAS: Record<PersonaKey, Persona> = {
     strength: "你依靠明确证据独立判断，发现链路不对就及时切断，是骗子最不想打的号码。",
     blindSpot: "你容易相信验证步骤本身，却可能忽略验证页面、客服电话和搜索结果也能一起被伪造。",
     quote: "骗子最怕你，正常客服也有点怕你。",
-    boss: boss(
-      "boss-edc", "🪪", "专属 Boss · 伪造验证", "反诈认证中心", "请按官方流程证明你没有被骗",
-      "页面、备案截图和客服电话彼此印证，只要求你完成一次安全认证。",
-      [
-        bossChoice("edc-counter", "关闭页面，手动输入官方网址", "重建验证起点", "真正的网站没有这项认证。你验证了验证工具本身。", genericTips.channel, 0, "counter", "人形验证码升级为双重认证"),
-        bossChoice("edc-contain", "只填写非敏感信息观察", "控制暴露范围", "你没交出验证码，却提供了足够生成下一轮精准话术的信息。", genericTips.identity, -12_000, "contain", "你通过了假考场的半场考试"),
-        bossChoice("edc-fall", "页面备案齐全，完成全部认证", "相信验证体系", "最后一步读取短信，你的六道防线同时替骗子开门。", genericTips.payment, -55_000, "fall", "你败给了最像防线的入口"),
-      ],
-    ),
   },
   EDO: {
     key: "EDO",
@@ -1018,15 +1209,6 @@ export const PERSONAS: Record<PersonaKey, Persona> = {
     strength: "你愿意继续探索，但会自己拆解账户、合同和逻辑链，通常能比别人更早发现断点。",
     blindSpot: "材料越完整，你越容易把“能够核验”误认为“已经核验”，忘了证据也可能同源伪造。",
     quote: "你不是不赌，只是要求赌场先交审计报告。",
-    boss: boss(
-      "boss-edo", "🗂️", "专属 Boss · 完美项目", "带着 86 页报告的学长", "所有证据都齐了，只差你的钱",
-      "营业执照、客户合同和退出方案互相印证，今晚签约还能拿创始份额。",
-      [
-        bossChoice("edo-counter", "查原始登记与对公账户关系", "绕开材料本身", "主体存在，但收款账户与主体毫无关系。精装骗局败给普通账户名。", genericTips.channel, 0, "counter", "尽调终于查到了材料之外"),
-        bossChoice("edo-contain", "小额入股后继续观察", "用仓位换信息", "小额分红顺利到账，你在加仓前停手，仍交了一笔昂贵学费。", genericTips.payment, -20_000, "contain", "你控制住了仓位，没控制住好奇"),
-        bossChoice("edo-fall", "报告完整，直接认购创始份额", "相信证据体系", "你买下了 86 页排版精美的 PDF，以及一个打不开的网址。", genericTips.channel, -65_000, "fall", "你被附件数量击穿"),
-      ],
-    ),
   },
   ESC: {
     key: "ESC",
@@ -1035,15 +1217,6 @@ export const PERSONAS: Record<PersonaKey, Persona> = {
     strength: "你重视证据，也善于快速拉入可信的人共同判断，能让多数冒充骗局当场见光。",
     blindSpot: "当整个群聊、同事和所谓管理员都在互相作证时，你可能忘记他们也可能来自同一套剧本。",
     quote: "一笔转账拉八个人会审，骗子熬不过第三个 @。",
-    boss: boss(
-      "boss-esc", "👥", "专属 Boss · 全员作证", "新建项目群里的所有同事", "群里每个人都确认领导正在等款",
-      "头像、历史消息和组织架构一应俱全，群管理员还贴出了加急采购单。",
-      [
-        bossChoice("esc-counter", "退出群聊，联系原组织通讯录", "验证群聊之外的人", "原同事均未入群，这是一间由骗子全员出演的办公室。", genericTips.channel, 0, "counter", "群聊公证处完成了场外公证"),
-        bossChoice("esc-contain", "暂停付款并要求线下确认", "让群体压力停下来", "骗局没拿到大款，但你为一笔假订金付出了真实代价。", genericTips.urgency, -10_000, "contain", "你把群聊按下了暂停键"),
-        bossChoice("esc-fall", "全员都确认，按群公告付款", "相信集体证词", "群里十个人一致通过，你成为唯一真实出资人。", genericTips.identity, -55_000, "fall", "你被一场全票表决带走"),
-      ],
-    ),
   },
   ESO: {
     key: "ESO",
@@ -1052,15 +1225,6 @@ export const PERSONAS: Record<PersonaKey, Persona> = {
     strength: "你愿意把话听完，再和可信的人一起补齐证据链，常能兼顾善意与安全。",
     blindSpot: "对方越配合核验，你越容易把配合本身当成可信；真正危险的剧本往往准备好了每个回答。",
     quote: "我相信你，但请把凭证、流水和联系人都发群里。",
-    boss: boss(
-      "boss-eso", "📋", "专属 Boss · 满分配合", "主动提供全部证明的公益负责人", "你想核验什么，我都配合",
-      "病历、身份证和机构证明都能查到，每个联系电话也都有人接听。",
-      [
-        bossChoice("eso-counter", "从公开总机联系医院和机构", "换掉对方提供的联系人", "公开机构查无此人，之前每个电话都属于同一支表演团队。", genericTips.channel, 0, "counter", "你的善意终于找对了地址"),
-        bossChoice("eso-contain", "先代付一部分并继续确认", "降低单次暴露", "对方感谢你的谨慎，然后带着一半善意消失。", genericTips.payment, -15_000, "contain", "你给骗局打了五折"),
-        bossChoice("eso-fall", "材料全部通过，立即救急", "接受完整证据链", "证明都是真的，只是属于另一个完全不知情的人。", genericTips.identity, -50_000, "fall", "你被满分配合反向审计"),
-      ],
-    ),
   },
   IDC: {
     key: "IDC",
@@ -1069,15 +1233,6 @@ export const PERSONAS: Record<PersonaKey, Persona> = {
     strength: "你对违和感反应很快，也能独立切断高压沟通，很少被一句催促推着付款。",
     blindSpot: "长期依赖立即切断，可能让你在真正必须处理的账户风险上，也一起切断了有效信息。",
     quote: "骗子骗不到你，正常客服也联系不上你。",
-    boss: boss(
-      "boss-idc", "🔌", "专属 Boss · 必须处理", "确实存在异常的银行提醒", "这次账单里真的多出一笔陌生消费",
-      "客服来电协助冻结，你本能地认为仍是骗局，但银行 App 也亮起了异常提示。",
-      [
-        bossChoice("idc-counter", "挂断来电，自己打开银行 App 冻结", "拒绝来电但处理风险", "消费被及时拦截，来电号码随后被标记为诈骗。", genericTips.channel, 0, "counter", "你学会了安全地重新联网"),
-        bossChoice("idc-contain", "先锁卡，明天再去柜台", "先止损再延后处理", "后续消费被拦住，原交易进入漫长申诉。", genericTips.urgency, -9_999, "contain", "你用时间换回了大部分余额"),
-        bossChoice("idc-fall", "全部不理，陌生提醒一律删除", "彻底切断所有入口", "骗子没骗到你，盗刷者却顺利完成了真实交易。", genericTips.identity, -45_000, "fall", "你躲开了骗子，也躲开了银行"),
-      ],
-    ),
   },
   IDO: {
     key: "IDO",
@@ -1086,15 +1241,6 @@ export const PERSONAS: Record<PersonaKey, Persona> = {
     strength: "你擅长独自捕捉话术里的违和感，也愿意顺藤摸瓜，普通权威催促很难控制你。",
     blindSpot: "只要信息带着“别人不知道”的味道，你可能把怀疑精神变成新的信任入口。",
     quote: "你怀疑全世界，唯独差点信了教你怀疑的人。",
-    boss: boss(
-      "boss-ido", "🕳️", "专属 Boss · 反诈内幕", "自称前诈骗园区技术员", "官方不会告诉你的反诈赚钱法",
-      "爆料者称能利用诈骗平台漏洞反向套钱，并反复提醒你别信任何官方解释。",
-      [
-        bossChoice("ido-counter", "把线索交给警方，不参与资金操作", "继续追查但退出资金链", "对方听见警方两个字就下线，你没发财，也没成为同伙。", genericTips.channel, 0, "counter", "你终于怀疑了内幕本身"),
-        bossChoice("ido-contain", "继续观察群里成功案例", "只看不转账", "所有成功者都只存在于这个群，你仍为所谓验证工具付了一笔费用。", genericTips.identity, -12_000, "contain", "你在内幕门口刹住了"),
-        bossChoice("ido-fall", "投入资金反薅骗子", "用内幕对抗内幕", "你没有薅到骗子，只帮助骗子完成了本月 KPI。", genericTips.payment, -50_000, "fall", "你被反诈概念诈骗"),
-      ],
-    ),
   },
   ISC: {
     key: "ISC",
@@ -1103,15 +1249,6 @@ export const PERSONAS: Record<PersonaKey, Persona> = {
     strength: "你对关系变化很敏感，也愿意听取身边人的提醒；一旦觉得越界，就能迅速守住边界。",
     blindSpot: "当请求足够小、足够像人情，你可能认为只是开了一条缝，却没发现缝后面连接着整套权限。",
     quote: "忙可以帮，验证码不行；人情归人情，权限归权限。",
-    boss: boss(
-      "boss-isc", "🐾", "专属 Boss · 温水求助", "每天帮你拿快递的邻居", "不借钱，只帮我收一个验证码",
-      "熟悉的邻居说手机坏了，只需要你代收一个验证码，绝不涉及转账。",
-      [
-        bossChoice("isc-counter", "拒绝验证码，改为当面帮忙", "保留善意，换掉方式", "邻居本人根本没发消息，账号已经被盗。", genericTips.identity, 0, "counter", "你的善意成功绕过了权限"),
-        bossChoice("isc-contain", "先问清用途，但不转发验证码", "继续了解并守住边界", "解释非常合理，你仍没有转发；账号安全，但资料已暴露一部分。", genericTips.identity, -8_000, "contain", "你靠边界赢过了故事"),
-        bossChoice("isc-fall", "一个验证码而已，转发给他", "完成这件小忙", "验证码被用于重置账户，小请求打开了一整扇门。", genericTips.payment, -45_000, "fall", "你败给了那条猫缝"),
-      ],
-    ),
   },
   ISO: {
     key: "ISO",
@@ -1120,15 +1257,6 @@ export const PERSONAS: Record<PersonaKey, Persona> = {
     strength: "你能从语气和关系里捕捉细节，也愿意借助熟人圈继续追查，真实求助很少被你冷漠错过。",
     blindSpot: "当熟悉感、紧急感和承诺同时出现，你可能为了维护关系而把核验拖到付款之后。",
     quote: "骗子只要叫你一声哥，话术成本立省一半。",
-    boss: boss(
-      "boss-iso", "💞", "专属 Boss · 爱情投资", "准备和你见面的灵魂伴侣", "我们的未来，就差这最后一笔",
-      "对方称共同账户即将解锁，只要补齐保证金，明天就带着全部资金来见你。",
-      [
-        bossChoice("iso-counter", "让对方线下见面后再处理", "让关系先回到现实", "对方从深情转为愤怒，最后从好友列表里退休。", genericTips.identity, 0, "counter", "你终于让爱情先落地"),
-        bossChoice("iso-contain", "请共同朋友一起判断", "借一颗冷静大脑", "朋友三十秒指出漏洞，你为此前泄露的信息付出小额止损。", genericTips.identity, -10_000, "contain", "你被朋友强制平仓"),
-        bossChoice("iso-fall", "转账，不能辜负这段关系", "全押共同未来", "未来没有来，保证金倒是准时离开了你。", genericTips.payment, -60_000, "fall", "你为不存在的未来买单"),
-      ],
-    ),
   },
 };
 
@@ -1137,9 +1265,4 @@ export function personaKeyFromScores(scores: AxisScores, fallback: AxisScores = 
   const social = scores.social > 0 || (scores.social === 0 && fallback.social > 0) ? "S" : "D";
   const observe = scores.observe > 0 || (scores.observe === 0 && fallback.observe > 0) ? "O" : "C";
   return `${evidence}${social}${observe}` as PersonaKey;
-}
-
-export function createBoss(personaKey: PersonaKey, rng: () => number = Math.random): BossEvent {
-  const source = PERSONAS[personaKey].boss;
-  return { ...source, choices: shuffle(source.choices, rng) };
 }

@@ -5,7 +5,17 @@ import assert from "node:assert/strict";
 const DEFAULT_RUNS = 100_000;
 const DEFAULT_SEED = "anti-fraud-roguelike-v1";
 const INITIAL_BALANCE = 100_000;
-const DAYS_PER_RUN = 6;
+const DAYS_PER_RUN = 7;
+const RUN_SCENE_TYPES = new Set(["choice", "video", "audio", "chat", "sms"]);
+const RUN_SCENE_SEQUENCE = Object.freeze([
+  "video",
+  "sms",
+  "chat",
+  "audio",
+  "choice",
+  "choice",
+  "video",
+]);
 
 // These are deliberately kept together: they are behavioral assumptions, not
 // measured player skill, and should be recalibrated when play-test data exists.
@@ -119,6 +129,18 @@ function validateRun(run, runIndex) {
   assert.ok(run && typeof run === "object", `${prefix}: createRun() must return an object`);
   assert.ok(Array.isArray(run.events), `${prefix}: events must be an array`);
   assert.equal(run.events.length, DAYS_PER_RUN, `${prefix}: every run must contain exactly ${DAYS_PER_RUN} events`);
+  assert.deepEqual(
+    run.events.map((event) => event?.sceneType),
+    RUN_SCENE_SEQUENCE,
+    `${prefix}: days 1-7 must follow the fixed video/sms/chat/audio/choice/choice/video sequence`,
+  );
+  assert.equal(run.events[0]?.sceneType, "video", `${prefix}: day 1 must be the video event`);
+  assert.equal(run.events[0]?.id, "video-call-scam", `${prefix}: day 1 must use the fixed video scenario`);
+  assert.equal(run.events[1]?.id, "sms-phishing", `${prefix}: day 2 must use the fixed SMS scenario`);
+  assert.equal(run.events[2]?.id, "wechat-scam", `${prefix}: day 3 must use the fixed chat scenario`);
+  assert.equal(run.events[3]?.id, "voice-call-scam", `${prefix}: day 4 must use the fixed audio scenario`);
+  assert.equal(run.events[6]?.sceneType, "video", `${prefix}: day 7 must be the video event`);
+  assert.equal(run.events[6]?.id, "video-call-scam", `${prefix}: day 7 must use the fixed video scenario`);
 
   let genuineCount = 0;
   let grayCount = 0;
@@ -130,6 +152,7 @@ function validateRun(run, runIndex) {
       event.truthKind === "scam" || event.truthKind === "genuine",
       `${prefix}/${name}: truthKind must be scam or genuine`,
     );
+    assert.ok(RUN_SCENE_TYPES.has(event.sceneType), `${prefix}/${name}: sceneType must be a known ordinary scene type`);
     assert.equal(typeof event.isGray, "boolean", `${prefix}/${name}: isGray must be boolean`);
     assert.ok(Array.isArray(event.choices) && event.choices.length > 0, `${prefix}/${name}: choices must not be empty`);
 
@@ -153,7 +176,7 @@ function validateRun(run, runIndex) {
     });
   });
 
-  assert.ok(genuineCount >= 1 && genuineCount <= 3, `${prefix}: genuineCount ${genuineCount} must be in [1, 3]`);
+  assert.ok(genuineCount >= 1 && genuineCount <= 2, `${prefix}: genuineCount ${genuineCount} must be in [1, 2]`);
   assert.ok(grayCount >= 1 && grayCount <= 2, `${prefix}: grayCount ${grayCount} must be in [1, 2]`);
   assert.equal(run.genuineCount, genuineCount, `${prefix}: declared genuineCount must match events`);
   assert.equal(run.grayCount, grayCount, `${prefix}: declared grayCount must match events`);
@@ -267,7 +290,7 @@ function emptyStrategyAccumulator() {
     bossReached: 0,
     endingBalanceTotal: 0,
     bossArrivalBalanceTotal: 0,
-    bankruptcyDays: emptyDistribution([1, 2, 3, 4, 5, 6]),
+    bankruptcyDays: emptyDistribution(Array.from({ length: DAYS_PER_RUN }, (_, index) => index + 1)),
     realizedZeroLoss: 0,
     theoreticalZeroLossProbabilityTotal: 0,
   };
@@ -370,7 +393,7 @@ async function main() {
   assert.ok(EVENT_TEMPLATES.length > 0, "EVENT_TEMPLATES must not be empty");
 
   const golden = { count: 0 };
-  const genuineCountDistribution = emptyDistribution([1, 2, 3]);
+  const genuineCountDistribution = emptyDistribution([1, 2]);
   const grayCountDistribution = emptyDistribution([1, 2]);
   const accumulators = Object.fromEntries(
     STRATEGY_NAMES.map((strategyName) => [strategyName, emptyStrategyAccumulator()]),
