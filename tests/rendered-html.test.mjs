@@ -380,12 +380,29 @@ test("ships the AI Boss flow without exposing a DeepSeek token", async () => {
   await access(new URL("../public/fake-clinic-gold-1.mp3", import.meta.url));
   await access(new URL("../public/fake-clinic-gold-2.mp3", import.meta.url));
   await access(new URL("../public/fake-clinic-gold-3.mp3", import.meta.url));
+  await access(new URL("../public/flight-change-compensation-1.mp3", import.meta.url));
+  await access(new URL("../public/flight-change-compensation-2.mp3", import.meta.url));
+  await access(new URL("../public/flight-change-compensation-3.mp3", import.meta.url));
+  await access(new URL("../public/admission-scam-1.mp3", import.meta.url));
+  await access(new URL("../public/admission-scam-2.mp3", import.meta.url));
+  await access(new URL("../public/admission-scam-3.mp3", import.meta.url));
+  await access(new URL("../public/thailand-embassy-isolation-1.mp3", import.meta.url));
+  await access(new URL("../public/thailand-embassy-isolation-2.mp3", import.meta.url));
+  await access(new URL("../public/thailand-embassy-isolation-3.mp3", import.meta.url));
   await access(new URL("../public/wechat-concert-selfie-id-v1.png", import.meta.url));
   await access(new URL("../public/wechat-flight-selfie-id-v1.png", import.meta.url));
   await access(new URL("../public/wechat-game-gift-selfie-id-v1.png", import.meta.url));
+  await access(new URL("../public/wechat-money-laundering-selfie-id-v1.png", import.meta.url));
+  await access(new URL("../public/wechat-dating-refund-selfie-id-v1.png", import.meta.url));
+  await access(new URL("../public/wechat-overseas-job-selfie-id-v1.png", import.meta.url));
   await access(new URL("../public/wechat-user-avatar-v1.png", import.meta.url));
   await access(new URL("../public/video-call-background-v1.png", import.meta.url));
   await access(new URL("../public/video-fake-cousin-urgent-submit-v1.mp4", import.meta.url));
+  await access(new URL("../public/video-fake-overseas-recruitment-v1.mp4", import.meta.url));
+  await access(new URL("../public/video-dating-brush-order-v1.mp4", import.meta.url));
+  await access(new URL("../public/video-minor-game-benefit-v1.mp4", import.meta.url));
+  await access(new URL("../public/video-ai-son-urgent-subscription-v1.mp4", import.meta.url));
+  await access(new URL("../public/video-ai-laozhou-hospital-loan-v1.mp4", import.meta.url));
   await assert.rejects(access(new URL("../app/_sites-preview/SkeletonPreview.tsx", import.meta.url)));
 });
 
@@ -415,14 +432,68 @@ test("run generation obeys truth, scene-type, gray-event, golden-seed, and loss 
   assert.equal(SMS_SCENARIO_LIBRARY.filter((scenario) => scenario.category === "金融").length, 4);
   assert.equal(SMS_SCENARIO_LIBRARY.filter((scenario) => scenario.category === "个人信息").length, 2);
   assert.equal(new Set(SMS_SCENARIO_LIBRARY.map((scenario) => scenario.id)).size, 6);
-  assert.equal(VIDEO_SCENARIO_LIBRARY.length, 1);
-  assert.equal(VIDEO_SCENARIO_LIBRARY[0].id, "fake-cousin-urgent-submit");
-  assert.equal(VIDEO_SCENARIO_LIBRARY[0].videoSrc, "/video-fake-cousin-urgent-submit-v1.mp4");
-  assert.equal(VIDEO_SCENARIO_LIBRARY[0].durationSeconds, 15.07);
-  assert.equal(WECHAT_SCENARIO_LIBRARY.length, 3);
+  assert.equal(VIDEO_SCENARIO_LIBRARY.length, 6);
+  assert.deepEqual(
+    VIDEO_SCENARIO_LIBRARY.map((scenario) => scenario.id).sort(),
+    ["ai-laozhou-hospital-loan-video", "ai-son-urgent-subscription-video", "dating-traffic-brush-order-video", "fake-cousin-urgent-submit", "fake-overseas-recruitment-video", "minor-game-benefit-inducement-video"],
+  );
+  const cousinVideoScenario = VIDEO_SCENARIO_LIBRARY.find((scenario) => scenario.id === "fake-cousin-urgent-submit");
+  assert.ok(cousinVideoScenario);
+  assert.equal(cousinVideoScenario.videoSrc, "/video-fake-cousin-urgent-submit-v1.mp4");
+  assert.equal(cousinVideoScenario.durationSeconds, 15.07);
+  const overseasRecruitmentVideoScenario = VIDEO_SCENARIO_LIBRARY.find((scenario) => scenario.id === "fake-overseas-recruitment-video");
+  assert.ok(overseasRecruitmentVideoScenario);
+  assert.equal(overseasRecruitmentVideoScenario.videoSrc, "/video-fake-overseas-recruitment-v1.mp4");
+  assert.equal(overseasRecruitmentVideoScenario.durationSeconds, 15.07);
+  assert.deepEqual(
+    overseasRecruitmentVideoScenario.choices.map((choice) => choice.label),
+    ["立即发送护照照片", "先支付保证金锁定岗位", "暂停沟通，通过官方渠道核验公司与招聘资质"],
+  );
+  assert.deepEqual(overseasRecruitmentVideoScenario.choices.map((choice) => choice.delta), [-30_000, -20_000, 0]);
+  const datingBrushOrderVideoScenario = VIDEO_SCENARIO_LIBRARY.find((scenario) => scenario.id === "dating-traffic-brush-order-video");
+  assert.ok(datingBrushOrderVideoScenario);
+  assert.equal(datingBrushOrderVideoScenario.videoSrc, "/video-dating-brush-order-v1.mp4");
+  assert.equal(datingBrushOrderVideoScenario.durationSeconds, 15.07);
+  assert.deepEqual(
+    datingBrushOrderVideoScenario.choices.map((choice) => choice.label),
+    ["看到刚才确实有收益，顺着提示再尝试一次", "兴奋之余仍有怀疑，换个正规渠道确认是否可靠", "察觉情况不对，立即退出并停止后续操作"],
+  );
+  assert.deepEqual(datingBrushOrderVideoScenario.choices.map((choice) => choice.delta), [-18_000, 0, 0]);
+  const minorGameBenefitVideoScenario = VIDEO_SCENARIO_LIBRARY.find((scenario) => scenario.id === "minor-game-benefit-inducement-video");
+  assert.ok(minorGameBenefitVideoScenario);
+  assert.equal(minorGameBenefitVideoScenario.videoSrc, "/video-minor-game-benefit-v1.mp4");
+  assert.equal(minorGameBenefitVideoScenario.durationSeconds, 15.07);
+  assert.deepEqual(
+    minorGameBenefitVideoScenario.choices.map((choice) => choice.label),
+    ["按提示继续操作", "停下来核实情况", "立即结束通话"],
+  );
+  assert.deepEqual(minorGameBenefitVideoScenario.choices.map((choice) => choice.delta), [-50_000, 0, 0]);
+  const aiSonVideoScenario = VIDEO_SCENARIO_LIBRARY.find((scenario) => scenario.id === "ai-son-urgent-subscription-video");
+  assert.ok(aiSonVideoScenario);
+  assert.equal(aiSonVideoScenario.videoSrc, "/video-ai-son-urgent-subscription-v1.mp4");
+  assert.equal(aiSonVideoScenario.durationSeconds, 15.07);
+  assert.deepEqual(
+    aiSonVideoScenario.choices.map((choice) => choice.label),
+    [
+      "视频里是清清楚楚的儿子本人，又主动打了视频过来——先转了吧，别耽误他的机会",
+      "银行卡的名字不是儿子的，他今天的说话方式也不太对——先打个电话问问再说",
+      "他可能真的急着用钱，但我再问一句具体情况，等他回我了再操作",
+    ],
+  );
+  assert.deepEqual(aiSonVideoScenario.choices.map((choice) => choice.delta), [-65_000, 0, -20_000]);
+  const aiLaozhouVideoScenario = VIDEO_SCENARIO_LIBRARY.find((scenario) => scenario.id === "ai-laozhou-hospital-loan-video");
+  assert.ok(aiLaozhouVideoScenario);
+  assert.equal(aiLaozhouVideoScenario.videoSrc, "/video-ai-laozhou-hospital-loan-v1.mp4");
+  assert.equal(aiLaozhouVideoScenario.durationSeconds, 15.07);
+  assert.deepEqual(
+    aiLaozhouVideoScenario.choices.map((choice) => choice.label),
+    ["十年交情，应该不会有假", "刚才那一瞬间，似乎有些不对", "这件急事，也许该让另一个熟人知道"],
+  );
+  assert.deepEqual(aiLaozhouVideoScenario.choices.map((choice) => choice.delta), [-50_000, 0, 0]);
+  assert.equal(WECHAT_SCENARIO_LIBRARY.length, 6);
   assert.deepEqual(
     WECHAT_SCENARIO_LIBRARY.map((scenario) => scenario.id).sort(),
-    ["concert-eticket-resale", "cross-border-flight-payment", "free-game-gift-screen-sharing"],
+    ["concert-eticket-resale", "cross-border-flight-payment", "dating-verification-rebate", "free-game-gift-screen-sharing", "overseas-high-salary-recruitment", "overseas-student-money-laundering-gold"],
   );
   assert.equal(WECHAT_SCENARIO_LIBRARY[0].id, "cross-border-flight-payment");
   assert.equal(WECHAT_SCENARIO_LIBRARY[0].openingMessages.length, 4);
@@ -463,10 +534,58 @@ test("run generation obeys truth, scene-type, gray-event, golden-seed, and loss 
     ["开启共享并告知支付密码", "只开启屏幕共享，不说密码", "拒绝操作并立即告诉家长"],
   );
   assert.deepEqual(gameGiftScenario.choices.map((choice) => choice.delta), [-10_000, -5_000, 0]);
-  assert.equal(VOICE_SCENARIO_LIBRARY.length, 4);
+  const moneyLaunderingScenario = WECHAT_SCENARIO_LIBRARY.find((scenario) => scenario.id === "overseas-student-money-laundering-gold");
+  assert.ok(moneyLaunderingScenario);
+  assert.equal(moneyLaunderingScenario.replyOptions.length, 3);
+  assert.equal(moneyLaunderingScenario.choices.length, 3);
+  const moneyLaunderingSelfie = moneyLaunderingScenario.openingMessages.find((message) => message.id === "health-worker-id-photo");
+  assert.equal(moneyLaunderingSelfie.imageSrc, "/wechat-money-laundering-selfie-id-v1.png");
+  assert.equal(moneyLaunderingSelfie.imageAspect, "portrait");
+  assert.deepEqual(
+    moneyLaunderingScenario.replyOptions.map((reply) => reply.text),
+    ["我的个人信息涉及什么案件？", "为什么警方会调查我的手机号码？", "我要怎么证明这件事与我无关？"],
+  );
+  assert.deepEqual(
+    moneyLaunderingScenario.choices.map((choice) => choice.label),
+    ["购买并交付全部黄金", "先交部分黄金接受核验", "停止联系并独立报警"],
+  );
+  assert.deepEqual(moneyLaunderingScenario.choices.map((choice) => choice.delta), [-1_480_000, -200_000, 0]);
+  const datingRebateScenario = WECHAT_SCENARIO_LIBRARY.find((scenario) => scenario.id === "dating-verification-rebate");
+  assert.ok(datingRebateScenario);
+  assert.equal(datingRebateScenario.replyOptions.length, 3);
+  assert.equal(datingRebateScenario.choices.length, 3);
+  const datingRebateSelfie = datingRebateScenario.openingMessages.find((message) => message.id === "dating-service-id-photo");
+  assert.equal(datingRebateSelfie.imageSrc, "/wechat-dating-refund-selfie-id-v1.png");
+  assert.equal(datingRebateSelfie.imageAspect, "portrait");
+  assert.deepEqual(
+    datingRebateScenario.replyOptions.map((reply) => reply.text),
+    ["三步认证分别要做什么？", "完成认证后真的能获得联系方式吗？", "认证支付的钱会全部返还吗？"],
+  );
+  assert.deepEqual(
+    datingRebateScenario.choices.map((choice) => choice.label),
+    ["相信“数据修复”，继续完成全部任务", "只支付18,000元“修复费”", "停止支付并立即报警"],
+  );
+  assert.deepEqual(datingRebateScenario.choices.map((choice) => choice.delta), [-148_741.54, -18_000, 0]);
+  const overseasJobScenario = WECHAT_SCENARIO_LIBRARY.find((scenario) => scenario.id === "overseas-high-salary-recruitment");
+  assert.ok(overseasJobScenario);
+  assert.equal(overseasJobScenario.replyOptions.length, 3);
+  assert.equal(overseasJobScenario.choices.length, 3);
+  const overseasJobSelfie = overseasJobScenario.openingMessages.find((message) => message.id === "recruiter-id-photo");
+  assert.equal(overseasJobSelfie.imageSrc, "/wechat-overseas-job-selfie-id-v1.png");
+  assert.equal(overseasJobSelfie.imageAspect, "portrait");
+  assert.deepEqual(
+    overseasJobScenario.replyOptions.map((reply) => reply.text),
+    ["公司具体在哪里，能查到名称和地址吗？", "有正式劳动合同和工作许可吗？", "机票、签证和住宿怎么安排？"],
+  );
+  assert.deepEqual(
+    overseasJobScenario.choices.map((choice) => choice.label),
+    ["发送护照并按安排出境", "暂不出境，先支付岗位保证金", "拒绝私下招聘并独立核验"],
+  );
+  assert.deepEqual(overseasJobScenario.choices.map((choice) => choice.delta), [-70_000, -20_000, 0]);
+  assert.equal(VOICE_SCENARIO_LIBRARY.length, 7);
   assert.deepEqual(
     VOICE_SCENARIO_LIBRARY.map((scenario) => scenario.id).sort(),
-    ["fake-clinic-police-gold", "flight-refund-loan-verification", "forged-embassy-call", "membership-verification-code"],
+    ["fake-clinic-police-gold", "flight-change-compensation", "flight-refund-loan-verification", "forged-embassy-call", "forged-thailand-embassy-isolation", "membership-verification-code", "student-data-leak-admission"],
   );
   const membershipScenario = VOICE_SCENARIO_LIBRARY.find((scenario) => scenario.id === "membership-verification-code");
   assert.ok(membershipScenario);
@@ -474,7 +593,7 @@ test("run generation obeys truth, scene-type, gray-event, golden-seed, and loss 
   const selectableVoiceScenarios = VOICE_SCENARIO_LIBRARY.filter((scenario) => scenario.enabled !== false);
   assert.deepEqual(
     selectableVoiceScenarios.map((scenario) => scenario.id).sort(),
-    ["fake-clinic-police-gold", "flight-refund-loan-verification", "forged-embassy-call"],
+    ["fake-clinic-police-gold", "flight-change-compensation", "flight-refund-loan-verification", "forged-embassy-call", "forged-thailand-embassy-isolation", "student-data-leak-admission"],
   );
   const embassyScenario = VOICE_SCENARIO_LIBRARY.find((scenario) => scenario.id === "forged-embassy-call");
   assert.ok(embassyScenario);
@@ -527,6 +646,55 @@ test("run generation obeys truth, scene-type, gray-event, golden-seed, and loss 
     ["配合购买黄金交付", "接受视频监视并提供信息", "挂断并主动核实"],
   );
   assert.deepEqual(fakeClinicScenario.choices.map((choice) => choice.delta), [-1_480_000, -1_800_000, 0]);
+  const flightChangeScenario = VOICE_SCENARIO_LIBRARY.find((scenario) => scenario.id === "flight-change-compensation");
+  assert.ok(flightChangeScenario);
+  assert.equal(flightChangeScenario.dialogue.length, 3);
+  assert.deepEqual(
+    flightChangeScenario.dialogue.map((turn) => turn.audioSrc),
+    ["/flight-change-compensation-1.mp3", "/flight-change-compensation-2.mp3", "/flight-change-compensation-3.mp3"],
+  );
+  assert.deepEqual(
+    flightChangeScenario.dialogue.map((turn) => turn.end),
+    [16.09, 1.23, 5.36],
+  );
+  assert.equal(flightChangeScenario.dialogue[1].text, "这个赔偿怎么领？");
+  assert.deepEqual(
+    flightChangeScenario.choices.map((choice) => choice.label),
+    ["按指示操作支付宝“收款”", "下载指定APP并输入房间号", "挂断并主动核实"],
+  );
+  assert.deepEqual(flightChangeScenario.choices.map((choice) => choice.delta), [-8_000, -3_000, 0]);
+  const admissionScenario = VOICE_SCENARIO_LIBRARY.find((scenario) => scenario.id === "student-data-leak-admission");
+  assert.ok(admissionScenario);
+  assert.equal(admissionScenario.dialogue.length, 3);
+  assert.deepEqual(
+    admissionScenario.dialogue.map((turn) => turn.audioSrc),
+    ["/admission-scam-1.mp3", "/admission-scam-2.mp3", "/admission-scam-3.mp3"],
+  );
+  assert.deepEqual(
+    admissionScenario.dialogue.map((turn) => turn.end),
+    [8.86, 1.57, 8.88],
+  );
+  assert.equal(admissionScenario.dialogue[1].text, "真的有补录名额吗？需要什么条件？");
+  assert.deepEqual(
+    admissionScenario.choices.map((choice) => choice.label),
+    ["信任报名 + 全额预交锁定费", "半信半疑 + 小额试探缴费", "暂缓沟通 + 官方渠道核实"],
+  );
+  assert.deepEqual(admissionScenario.choices.map((choice) => choice.delta), [-15_000, -6_000, 0]);
+  const thailandEmbassyScenario = VOICE_SCENARIO_LIBRARY.find((scenario) => scenario.id === "forged-thailand-embassy-isolation");
+  assert.ok(thailandEmbassyScenario);
+  assert.equal(thailandEmbassyScenario.country, "泰国");
+  assert.equal(thailandEmbassyScenario.dialogue.length, 3);
+  assert.deepEqual(
+    thailandEmbassyScenario.dialogue.map((turn) => turn.audioSrc),
+    ["/thailand-embassy-isolation-1.mp3", "/thailand-embassy-isolation-2.mp3", "/thailand-embassy-isolation-3.mp3"],
+  );
+  assert.deepEqual(thailandEmbassyScenario.dialogue.map((turn) => turn.end), [4.83, 1.85, 3.74]);
+  assert.equal(thailandEmbassyScenario.dialogue[1].text, "我的护照涉及什么案件？");
+  assert.deepEqual(
+    thailandEmbassyScenario.choices.map((choice) => choice.label),
+    ["缴纳保证金", "配合“使馆核查”，提供银行信息", "切断联系、独自应对", "挂断并主动核实"],
+  );
+  assert.deepEqual(thailandEmbassyScenario.choices.map((choice) => choice.delta), [-5_000, -12_000, -100_000, 0]);
   assert.deepEqual(Object.keys(SCENE_TYPE_LABELS), ["choice", "video", "audio", "chat", "sms", "email", "boss"]);
   assert.deepEqual(Object.keys(PERSONAS).sort(), ["EDC", "EDO", "ESC", "ESO", "IDC", "IDO", "ISC", "ISO"]);
 
@@ -592,7 +760,7 @@ test("run generation obeys truth, scene-type, gray-event, golden-seed, and loss 
     assert.equal(run.events[3].truthLabel, run.events[3].voiceScenario.truthLabel);
     assert.deepEqual(
       run.events[3].choices.map((choice) => choice.id).sort(),
-      ["voice-call-cooperate", "voice-call-delay", "voice-call-official"].sort(),
+      run.events[3].voiceScenario.choices.map((choice) => choice.id).sort(),
     );
     assert.ok(run.events[3].introEvent);
     assert.equal(run.events[3].introEvent.sceneType, "choice");
@@ -604,7 +772,6 @@ test("run generation obeys truth, scene-type, gray-event, golden-seed, and loss 
     assert.equal(run.events[4].id, "video-call-scam");
     assert.ok(run.events[4].videoScenario);
     assert.ok(VIDEO_SCENARIO_LIBRARY.some((scenario) => scenario.id === run.events[4].videoScenario.id));
-    assert.equal(run.events[4].videoScenario.videoSrc, "/video-fake-cousin-urgent-submit-v1.mp4");
     assert.ok(run.events[4].introEvent);
     assert.equal(run.events[4].introEvent.sceneType, "choice");
     assert.equal(run.events[4].introEvent.choices.length, 3);
@@ -612,6 +779,7 @@ test("run generation obeys truth, scene-type, gray-event, golden-seed, and loss 
     assert.equal(run.events[6].id, "video-call-scam");
     assert.ok(run.events[6].videoScenario);
     assert.ok(VIDEO_SCENARIO_LIBRARY.some((scenario) => scenario.id === run.events[6].videoScenario.id));
+    assert.notEqual(run.events[4].videoScenario.id, run.events[6].videoScenario.id);
     assert.ok(run.events[6].introEvent);
     assert.equal(run.events[6].introEvent.sceneType, "choice");
     assert.equal(run.events[6].introEvent.choices.length, 3);
@@ -633,18 +801,16 @@ test("run generation obeys truth, scene-type, gray-event, golden-seed, and loss 
     assert.equal(run.events.filter((event) => event.id === "sms-phishing").length, 1);
     assert.equal(run.events.filter((event) => event.id === "wechat-scam").length, 1);
     assert.equal(run.events.filter((event) => event.id === "video-call-scam").length, 2);
-    assert.deepEqual(
-      run.events[4].choices.map((choice) => choice.id).sort(),
-      ["video-call-refuse", "video-call-continue", "video-call-transfer"].sort(),
-    );
-    assert.deepEqual(
-      run.events[4].choices.map((choice) => choice.label).sort(),
-      [
-        "画面声音都熟悉，先按对方要求处理",
-        "情况紧急，先换渠道核实身份",
-        "稳住情况，继续与对方通话了解信息",
-      ].sort(),
-    );
+    for (const videoEvent of [run.events[4], run.events[6]]) {
+      assert.deepEqual(
+        videoEvent.choices.map((choice) => choice.id).sort(),
+        ["video-call-refuse", "video-call-continue", "video-call-transfer"].sort(),
+      );
+      const expectedVideoLabels = videoEvent.videoScenario.choices
+        ? videoEvent.videoScenario.choices.map((choice) => choice.label)
+        : ["画面声音都熟悉，先按对方要求处理", "情况紧急，先换渠道核实身份", "稳住情况，继续与对方通话了解信息"];
+      assert.deepEqual(videoEvent.choices.map((choice) => choice.label).sort(), expectedVideoLabels.sort());
+    }
 
     for (const index of fixedSceneIndexes) {
       assert.equal(run.events[index].truthKind, "scam");
@@ -657,11 +823,22 @@ test("run generation obeys truth, scene-type, gray-event, golden-seed, and loss 
     assert.equal(choiceEvents[0].truthKind, "genuine");
 
     for (const event of run.events) {
-      assert.equal(event.choices.length, ["sms", "email"].includes(event.sceneType) ? 2 : 3);
+      const expectedChoiceCount = ["sms", "email"].includes(event.sceneType)
+        ? 2
+        : event.voiceScenario?.id === "forged-thailand-embassy-isolation"
+          ? 4
+          : 3;
+      assert.equal(event.choices.length, expectedChoiceCount);
       for (const choice of event.choices) {
         const minimumDelta = event.voiceScenario?.id === "fake-clinic-police-gold"
           ? -1_800_000
-          : -70_000;
+          : event.voiceScenario?.id === "forged-thailand-embassy-isolation"
+            ? -100_000
+          : event.wechatScenario?.id === "overseas-student-money-laundering-gold"
+            ? -1_480_000
+            : event.wechatScenario?.id === "dating-verification-rebate"
+              ? -148_741.54
+              : -70_000;
         assert.ok(choice.delta <= 0 && choice.delta >= minimumDelta);
         if (event.isGray) assert.ok(choice.delta >= -35_000);
       }

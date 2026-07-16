@@ -1960,6 +1960,7 @@ function WechatChatScene({
 const VOICE_CHOICE_ORDER = [
   "voice-call-cooperate",
   "voice-call-delay",
+  "voice-call-isolate",
   "voice-call-official",
 ];
 
@@ -2372,7 +2373,7 @@ function VoiceCallScene({
             </div>
           </div>
           <h2>{activeVoiceScenario.phoneNumber}</h2>
-          <p className="voice-location">中国 · {activeVoiceScenario.region}</p>
+          <p className="voice-location">{activeVoiceScenario.country ?? "中国"} · {activeVoiceScenario.region}</p>
 
           <div className={`voice-waveform ${callStage === "decision" || audioError ? "stopped" : ""} ${activeRole ? `speaker-${activeRole}` : ""}`} aria-hidden="true">
             {Array.from({ length: 18 }, (_, index) => <i key={index} />)}
