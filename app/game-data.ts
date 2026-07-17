@@ -3314,128 +3314,115 @@ export function createRun(rng: () => number = Math.random): {
   const candidatePool = golden
     ? EVENT_TEMPLATES
     : EVENT_TEMPLATES.filter((template) => template.forcedCost);
-  const selected = shuffle(candidatePool, rng)[0];
-  if (!selected) throw new Error("无法生成满足约束的随机事件");
+  const genuineTemplate = shuffle(candidatePool, rng)[0];
+  if (!genuineTemplate) throw new Error("无法生成满足约束的随机事件");
 
-  const isGray = selected.grayEligible && rng() < 0.5;
-  const choiceEvent = resolveEvent(selected, "genuine", isGray, !golden, rng);
-  const introTemplates = shuffle(
-    EVENT_TEMPLATES.filter((template) => template.id !== selected.id),
+  const remainingTemplates = shuffle(
+    EVENT_TEMPLATES.filter((template) => template.id !== genuineTemplate.id),
     rng,
   );
-  const [
-    emailIntroTemplate,
-    smsIntroTemplate,
-    chatIntroTemplate,
-    audioIntroTemplate,
-    dayFiveVideoIntroTemplate,
-    daySevenVideoIntroTemplate,
-  ] = introTemplates;
-  if (
-    !emailIntroTemplate
-    || !smsIntroTemplate
-    || !chatIntroTemplate
-    || !audioIntroTemplate
-    || !dayFiveVideoIntroTemplate
-    || !daySevenVideoIntroTemplate
-  ) {
+  const scamTemplates = remainingTemplates.slice(0, 5);
+  const videoIntroTemplate = remainingTemplates[5];
+  if (scamTemplates.length !== 5 || !videoIntroTemplate) {
     throw new Error("无法生成场景入场题目");
   }
-  const emailIntroTruth: TruthKind = rng() < 0.5 ? "scam" : "genuine";
-  const smsIntroTruth: TruthKind = rng() < 0.5 ? "scam" : "genuine";
-  const chatIntroTruth: TruthKind = rng() < 0.5 ? "scam" : "genuine";
-  const audioIntroTruth: TruthKind = rng() < 0.5 ? "scam" : "genuine";
-  const dayFiveVideoIntroTruth: TruthKind = rng() < 0.5 ? "scam" : "genuine";
-  const daySevenVideoIntroTruth: TruthKind = rng() < 0.5 ? "scam" : "genuine";
-  const emailIntroEvent = resolveEvent(emailIntroTemplate, emailIntroTruth, false, false, rng);
-  const smsIntroEvent = resolveEvent(smsIntroTemplate, smsIntroTruth, false, false, rng);
-  const chatIntroEvent = resolveEvent(chatIntroTemplate, chatIntroTruth, false, false, rng);
-  const audioIntroEvent = resolveEvent(audioIntroTemplate, audioIntroTruth, false, false, rng);
-  const dayFiveVideoIntroEvent = resolveEvent(dayFiveVideoIntroTemplate, dayFiveVideoIntroTruth, false, false, rng);
-  const daySevenVideoIntroEvent = resolveEvent(daySevenVideoIntroTemplate, daySevenVideoIntroTruth, false, false, rng);
-  const emailTemplate = shuffle(EMAIL_PHISHING_TEMPLATES, rng)[0];
-  if (!emailTemplate) throw new Error("邮件题库为空");
-  const smsScenario = shuffle(SMS_SCENARIO_LIBRARY, rng)[0];
-  if (!smsScenario) throw new Error("短信题库为空");
-  const wechatScenario = shuffle(WECHAT_SCENARIO_LIBRARY, rng)[0];
-  if (!wechatScenario) throw new Error("微信聊天题库为空");
-  const selectableVoiceScenarios = VOICE_SCENARIO_LIBRARY.filter((scenario) => scenario.enabled !== false);
-  const voiceScenario = shuffle(selectableVoiceScenarios, rng)[0];
-  if (!voiceScenario) throw new Error("电话题库为空");
-  const shuffledVideoScenarios = shuffle(VIDEO_SCENARIO_LIBRARY, rng);
-  const dayFiveVideoScenario = shuffledVideoScenarios[0];
-  const daySevenVideoScenario = shuffledVideoScenarios[1] ?? dayFiveVideoScenario;
-  if (!dayFiveVideoScenario || !daySevenVideoScenario) throw new Error("视频题库为空");
-  const genuineCount = 1;
-  const grayCount = Number(isGray);
 
-  const baseAudioEvent = resolveEvent(VOICE_CALL_SCAM_TEMPLATE, "scam", false, false, rng);
-  const baseDayFiveVideoEvent = resolveEvent(VIDEO_CALL_SCAM_TEMPLATE, "scam", false, false, rng);
-  const baseDaySevenVideoEvent = resolveEvent(VIDEO_CALL_SCAM_TEMPLATE, "scam", false, false, rng);
-  const audioEvent: ResolvedEvent = {
-    ...baseAudioEvent,
-    category: voiceScenario.category,
-    caller: voiceScenario.caller,
-    title: voiceScenario.title,
-    scene: voiceScenario.scene,
-    truthLabel: voiceScenario.truthLabel,
-    choices: voiceScenario.choices ? shuffle(voiceScenario.choices, rng) : baseAudioEvent.choices,
-    introEvent: audioIntroEvent,
-    voiceScenario,
-  };
-  const emailEvent: ResolvedEvent = {
-    ...resolveEvent(emailTemplate, "scam", false, false, rng),
-    introEvent: emailIntroEvent,
-  };
-  const smsEvent: ResolvedEvent = {
-    ...resolveEvent(SMS_PHISHING_TEMPLATE, "scam", false, false, rng),
-    introEvent: smsIntroEvent,
-    smsScenario,
-  };
-  const chatEvent: ResolvedEvent = {
-    ...resolveEvent(WECHAT_SCAM_TEMPLATE, "scam", false, false, rng),
-    category: wechatScenario.category,
-    caller: wechatScenario.caller,
-    title: wechatScenario.title,
-    scene: wechatScenario.scene,
-    truthLabel: wechatScenario.truthLabel,
-    choices: [...wechatScenario.choices],
-    introEvent: chatIntroEvent,
-    wechatScenario,
-  };
-  const dayFiveVideoEvent: ResolvedEvent = {
-    ...baseDayFiveVideoEvent,
-    category: dayFiveVideoScenario.category,
-    caller: dayFiveVideoScenario.caller,
-    title: dayFiveVideoScenario.title,
-    scene: dayFiveVideoScenario.scene,
-    truthLabel: dayFiveVideoScenario.truthLabel,
-    choices: dayFiveVideoScenario.choices ? [...dayFiveVideoScenario.choices] : baseDayFiveVideoEvent.choices,
-    introEvent: dayFiveVideoIntroEvent,
-    videoScenario: dayFiveVideoScenario,
-  };
-  const daySevenVideoEvent: ResolvedEvent = {
-    ...baseDaySevenVideoEvent,
-    category: daySevenVideoScenario.category,
-    caller: daySevenVideoScenario.caller,
-    title: daySevenVideoScenario.title,
-    scene: daySevenVideoScenario.scene,
-    truthLabel: daySevenVideoScenario.truthLabel,
-    choices: daySevenVideoScenario.choices ? [...daySevenVideoScenario.choices] : baseDaySevenVideoEvent.choices,
-    introEvent: daySevenVideoIntroEvent,
-    videoScenario: daySevenVideoScenario,
-  };
-  const events = [
-    emailEvent,
-    smsEvent,
-    chatEvent,
-    audioEvent,
-    dayFiveVideoEvent,
-    choiceEvent,
-    daySevenVideoEvent,
-  ];
+  const surpriseDayIndex = 1 + Math.floor(rng() * 5);
+  const genuineDayIndex = shuffle(
+    [0, 1, 2, 3, 4, 5].filter((index) => index !== surpriseDayIndex),
+    rng,
+  )[0];
+  if (genuineDayIndex === undefined) throw new Error("无法安排文字选择题");
 
-  return { events, golden, genuineCount, grayCount };
+  let scamTemplateIndex = 0;
+  const baseChoiceEvents = Array.from({ length: 6 }, (_, index) => {
+    if (index === genuineDayIndex) {
+      const isGray = genuineTemplate.grayEligible && rng() < 0.5;
+      return resolveEvent(genuineTemplate, "genuine", isGray, !golden, rng);
+    }
+    const template = scamTemplates[scamTemplateIndex];
+    scamTemplateIndex += 1;
+    if (!template) throw new Error("文字选择题题库为空");
+    return resolveEvent(template, "scam", false, false, rng);
+  });
+
+  const surpriseIntroEvent = baseChoiceEvents[surpriseDayIndex];
+  if (!surpriseIntroEvent) throw new Error("无法生成突袭题目");
+  const surpriseSceneTypes: Array<"email" | "sms" | "chat" | "audio"> = ["email", "sms", "chat", "audio"];
+  const surpriseSceneType = shuffle(surpriseSceneTypes, rng)[0];
+  if (!surpriseSceneType) throw new Error("突袭场景题库为空");
+
+  let surpriseEvent: ResolvedEvent;
+  if (surpriseSceneType === "email") {
+    const emailTemplate = shuffle(EMAIL_PHISHING_TEMPLATES, rng)[0];
+    if (!emailTemplate) throw new Error("邮件题库为空");
+    surpriseEvent = {
+      ...resolveEvent(emailTemplate, "scam", false, false, rng),
+      introEvent: surpriseIntroEvent,
+    };
+  } else if (surpriseSceneType === "sms") {
+    const smsScenario = shuffle(SMS_SCENARIO_LIBRARY, rng)[0];
+    if (!smsScenario) throw new Error("短信题库为空");
+    surpriseEvent = {
+      ...resolveEvent(SMS_PHISHING_TEMPLATE, "scam", false, false, rng),
+      introEvent: surpriseIntroEvent,
+      smsScenario,
+    };
+  } else if (surpriseSceneType === "chat") {
+    const wechatScenario = shuffle(WECHAT_SCENARIO_LIBRARY, rng)[0];
+    if (!wechatScenario) throw new Error("微信聊天题库为空");
+    surpriseEvent = {
+      ...resolveEvent(WECHAT_SCAM_TEMPLATE, "scam", false, false, rng),
+      category: wechatScenario.category,
+      caller: wechatScenario.caller,
+      title: wechatScenario.title,
+      scene: wechatScenario.scene,
+      truthLabel: wechatScenario.truthLabel,
+      choices: [...wechatScenario.choices],
+      introEvent: surpriseIntroEvent,
+      wechatScenario,
+    };
+  } else {
+    const selectableVoiceScenarios = VOICE_SCENARIO_LIBRARY.filter((scenario) => scenario.enabled !== false);
+    const voiceScenario = shuffle(selectableVoiceScenarios, rng)[0];
+    if (!voiceScenario) throw new Error("电话题库为空");
+    const baseAudioEvent = resolveEvent(VOICE_CALL_SCAM_TEMPLATE, "scam", false, false, rng);
+    surpriseEvent = {
+      ...baseAudioEvent,
+      category: voiceScenario.category,
+      caller: voiceScenario.caller,
+      title: voiceScenario.title,
+      scene: voiceScenario.scene,
+      truthLabel: voiceScenario.truthLabel,
+      choices: voiceScenario.choices ? shuffle(voiceScenario.choices, rng) : baseAudioEvent.choices,
+      introEvent: surpriseIntroEvent,
+      voiceScenario,
+    };
+  }
+
+  const videoScenario = shuffle(VIDEO_SCENARIO_LIBRARY, rng)[0];
+  if (!videoScenario) throw new Error("视频题库为空");
+  const videoIntroTruth: TruthKind = rng() < 0.5 ? "scam" : "genuine";
+  const videoIntroEvent = resolveEvent(videoIntroTemplate, videoIntroTruth, false, false, rng);
+  const baseVideoEvent = resolveEvent(VIDEO_CALL_SCAM_TEMPLATE, "scam", false, false, rng);
+  const videoEvent: ResolvedEvent = {
+    ...baseVideoEvent,
+    category: videoScenario.category,
+    caller: videoScenario.caller,
+    title: videoScenario.title,
+    scene: videoScenario.scene,
+    truthLabel: videoScenario.truthLabel,
+    choices: videoScenario.choices ? [...videoScenario.choices] : baseVideoEvent.choices,
+    introEvent: videoIntroEvent,
+    videoScenario,
+  };
+
+  const events = [...baseChoiceEvents];
+  events[surpriseDayIndex] = surpriseEvent;
+  events.push(videoEvent);
+
+  const grayCount = Number(baseChoiceEvents[genuineDayIndex]?.isGray ?? false);
+  return { events, golden, genuineCount: 1, grayCount };
 }
 
 export const PERSONAS: Record<PersonaKey, Persona> = {

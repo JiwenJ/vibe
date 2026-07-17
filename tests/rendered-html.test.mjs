@@ -707,120 +707,103 @@ test("run generation obeys truth, scene-type, gray-event, golden-seed, and loss 
   const sampledSmsScenarioIds = new Set();
   const sampledWechatScenarioIds = new Set();
   const sampledVoiceScenarioIds = new Set();
-  const expectedSceneTypes = ["email", "sms", "chat", "audio", "video", "choice", "video"];
-  const fixedSceneIndexes = [0, 1, 2, 3, 4, 6];
+  const sampledVideoScenarioIds = new Set();
+  const surpriseSceneTypes = new Set(["email", "sms", "chat", "audio"]);
+  const surpriseSceneCounts = { email: 0, sms: 0, chat: 0, audio: 0 };
+  const surpriseDayCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
 
   for (let sample = 0; sample < samples; sample += 1) {
     const run = createRun(rng);
     assert.equal(run.events.length, 7);
-    assert.deepEqual(run.events.map((event) => event.sceneType), expectedSceneTypes);
+    assert.equal(run.events[0].sceneType, "choice");
+    assert.equal(run.events[0].introEvent, undefined);
+    assert.equal(run.events[6].sceneType, "video");
     assert.equal(run.genuineCount, 1);
     assert.ok(run.grayCount === 0 || run.grayCount === 1);
     assert.equal(run.events.filter((event) => event.truthKind === "genuine").length, run.genuineCount);
     assert.equal(run.events.filter((event) => event.isGray).length, run.grayCount);
-    assert.match(run.events[0].id, /^email-/);
-    assert.ok(run.events[0].emailScenario);
-    assert.ok(EMAIL_SCENARIO_LIBRARY.some((scenario) => scenario.id === run.events[0].emailScenario.id));
-    sampledEmailScenarioIds.add(run.events[0].emailScenario.id);
-    assert.ok(run.events[0].introEvent);
-    assert.equal(run.events[0].introEvent.sceneType, "choice");
-    assert.equal(run.events[0].introEvent.choices.length, 3);
-    assert.ok(EVENT_TEMPLATES.some((template) => template.id === run.events[0].introEvent.id));
-    assert.notEqual(run.events[0].introEvent.id, run.events[5].id);
-    assert.equal(run.events[1].id, "sms-phishing");
-    assert.ok(run.events[1].smsScenario);
-    assert.ok(SMS_SCENARIO_LIBRARY.some((scenario) => scenario.id === run.events[1].smsScenario.id));
-    sampledSmsScenarioIds.add(run.events[1].smsScenario.id);
-    assert.ok(run.events[1].introEvent);
-    assert.equal(run.events[1].introEvent.sceneType, "choice");
-    assert.equal(run.events[1].introEvent.choices.length, 3);
-    assert.ok(EVENT_TEMPLATES.some((template) => template.id === run.events[1].introEvent.id));
-    assert.notEqual(run.events[1].introEvent.id, run.events[0].introEvent.id);
-    assert.notEqual(run.events[1].introEvent.id, run.events[5].id);
-    assert.equal(run.events[2].id, "wechat-scam");
-    assert.ok(run.events[2].wechatScenario);
-    assert.ok(WECHAT_SCENARIO_LIBRARY.some((scenario) => scenario.id === run.events[2].wechatScenario.id));
-    sampledWechatScenarioIds.add(run.events[2].wechatScenario.id);
-    assert.equal(run.events[2].title, run.events[2].wechatScenario.title);
-    assert.equal(run.events[2].truthLabel, run.events[2].wechatScenario.truthLabel);
-    assert.ok(run.events[2].introEvent);
-    assert.equal(run.events[2].introEvent.sceneType, "choice");
-    assert.equal(run.events[2].introEvent.choices.length, 3);
-    assert.ok(EVENT_TEMPLATES.some((template) => template.id === run.events[2].introEvent.id));
+    const surpriseIndexes = run.events
+      .slice(1, 6)
+      .flatMap((event, index) => surpriseSceneTypes.has(event.sceneType) ? [index + 1] : []);
+    assert.equal(surpriseIndexes.length, 1);
+    const surpriseIndex = surpriseIndexes[0];
+    const surpriseEvent = run.events[surpriseIndex];
+    assert.ok(surpriseEvent);
+    assert.ok(surpriseSceneTypes.has(surpriseEvent.sceneType));
+    surpriseSceneCounts[surpriseEvent.sceneType] += 1;
+    surpriseDayCounts[surpriseIndex] += 1;
+    assert.equal(surpriseEvent.truthKind, "scam");
+    assert.equal(surpriseEvent.isGray, false);
+    assert.ok(surpriseEvent.introEvent);
+    assert.equal(surpriseEvent.introEvent.sceneType, "choice");
+    assert.equal(surpriseEvent.introEvent.choices.length, 3);
+    assert.ok(EVENT_TEMPLATES.some((template) => template.id === surpriseEvent.introEvent.id));
+
+    const directChoiceEvents = run.events.slice(0, 6).filter((event) => event.sceneType === "choice");
+    assert.equal(directChoiceEvents.length, 5);
+    assert.ok(directChoiceEvents.every((event) => event.introEvent === undefined));
+
+    if (surpriseEvent.sceneType === "email") {
+      assert.match(surpriseEvent.id, /^email-/);
+      assert.ok(surpriseEvent.emailScenario);
+      assert.ok(EMAIL_SCENARIO_LIBRARY.some((scenario) => scenario.id === surpriseEvent.emailScenario.id));
+      sampledEmailScenarioIds.add(surpriseEvent.emailScenario.id);
+    } else if (surpriseEvent.sceneType === "sms") {
+      assert.equal(surpriseEvent.id, "sms-phishing");
+      assert.ok(surpriseEvent.smsScenario);
+      assert.ok(SMS_SCENARIO_LIBRARY.some((scenario) => scenario.id === surpriseEvent.smsScenario.id));
+      sampledSmsScenarioIds.add(surpriseEvent.smsScenario.id);
+    } else if (surpriseEvent.sceneType === "chat") {
+      assert.equal(surpriseEvent.id, "wechat-scam");
+      assert.ok(surpriseEvent.wechatScenario);
+      assert.ok(WECHAT_SCENARIO_LIBRARY.some((scenario) => scenario.id === surpriseEvent.wechatScenario.id));
+      sampledWechatScenarioIds.add(surpriseEvent.wechatScenario.id);
+      assert.equal(surpriseEvent.title, surpriseEvent.wechatScenario.title);
+      assert.deepEqual(
+        surpriseEvent.choices.map((choice) => choice.id).sort(),
+        ["wechat-refuse", "wechat-small-transfer", "wechat-transfer"].sort(),
+      );
+    } else {
+      assert.equal(surpriseEvent.id, "voice-call-scam");
+      assert.ok(surpriseEvent.voiceScenario);
+      assert.ok(VOICE_SCENARIO_LIBRARY.some((scenario) => scenario.id === surpriseEvent.voiceScenario.id && scenario.enabled !== false));
+      assert.notEqual(surpriseEvent.voiceScenario.id, "membership-verification-code");
+      sampledVoiceScenarioIds.add(surpriseEvent.voiceScenario.id);
+      assert.equal(surpriseEvent.title, surpriseEvent.voiceScenario.title);
+      assert.deepEqual(
+        surpriseEvent.choices.map((choice) => choice.id).sort(),
+        surpriseEvent.voiceScenario.choices.map((choice) => choice.id).sort(),
+      );
+    }
+
+    const videoEvent = run.events[6];
+    assert.equal(videoEvent.id, "video-call-scam");
+    assert.equal(videoEvent.truthKind, "scam");
+    assert.equal(videoEvent.isGray, false);
+    assert.ok(videoEvent.videoScenario);
+    assert.ok(VIDEO_SCENARIO_LIBRARY.some((scenario) => scenario.id === videoEvent.videoScenario.id));
+    sampledVideoScenarioIds.add(videoEvent.videoScenario.id);
+    assert.ok(videoEvent.introEvent);
+    assert.equal(videoEvent.introEvent.sceneType, "choice");
+    assert.equal(videoEvent.introEvent.choices.length, 3);
+    assert.ok(EVENT_TEMPLATES.some((template) => template.id === videoEvent.introEvent.id));
     assert.deepEqual(
-      run.events[2].choices.map((choice) => choice.id).sort(),
-      ["wechat-refuse", "wechat-small-transfer", "wechat-transfer"].sort(),
+      videoEvent.choices.map((choice) => choice.id).sort(),
+      ["video-call-refuse", "video-call-continue", "video-call-transfer"].sort(),
     );
-    assert.equal(run.events[3].id, "voice-call-scam");
-    assert.ok(run.events[3].voiceScenario);
-    assert.ok(VOICE_SCENARIO_LIBRARY.some((scenario) => scenario.id === run.events[3].voiceScenario.id && scenario.enabled !== false));
-    assert.notEqual(run.events[3].voiceScenario.id, "membership-verification-code");
-    sampledVoiceScenarioIds.add(run.events[3].voiceScenario.id);
-    assert.equal(run.events[3].title, run.events[3].voiceScenario.title);
-    assert.equal(run.events[3].truthLabel, run.events[3].voiceScenario.truthLabel);
-    assert.deepEqual(
-      run.events[3].choices.map((choice) => choice.id).sort(),
-      run.events[3].voiceScenario.choices.map((choice) => choice.id).sort(),
-    );
-    assert.ok(run.events[3].introEvent);
-    assert.equal(run.events[3].introEvent.sceneType, "choice");
-    assert.equal(run.events[3].introEvent.choices.length, 3);
-    assert.ok(EVENT_TEMPLATES.some((template) => template.id === run.events[3].introEvent.id));
-    assert.notEqual(run.events[3].introEvent.id, run.events[0].introEvent.id);
-    assert.notEqual(run.events[3].introEvent.id, run.events[1].introEvent.id);
-    assert.notEqual(run.events[3].introEvent.id, run.events[5].id);
-    assert.equal(run.events[4].id, "video-call-scam");
-    assert.ok(run.events[4].videoScenario);
-    assert.ok(VIDEO_SCENARIO_LIBRARY.some((scenario) => scenario.id === run.events[4].videoScenario.id));
-    assert.ok(run.events[4].introEvent);
-    assert.equal(run.events[4].introEvent.sceneType, "choice");
-    assert.equal(run.events[4].introEvent.choices.length, 3);
-    assert.ok(EVENT_TEMPLATES.some((template) => template.id === run.events[4].introEvent.id));
-    assert.equal(run.events[6].id, "video-call-scam");
-    assert.ok(run.events[6].videoScenario);
-    assert.ok(VIDEO_SCENARIO_LIBRARY.some((scenario) => scenario.id === run.events[6].videoScenario.id));
-    assert.notEqual(run.events[4].videoScenario.id, run.events[6].videoScenario.id);
-    assert.ok(run.events[6].introEvent);
-    assert.equal(run.events[6].introEvent.sceneType, "choice");
-    assert.equal(run.events[6].introEvent.choices.length, 3);
-    assert.ok(EVENT_TEMPLATES.some((template) => template.id === run.events[6].introEvent.id));
+    const expectedVideoLabels = videoEvent.videoScenario.choices
+      ? videoEvent.videoScenario.choices.map((choice) => choice.label)
+      : ["画面声音都熟悉，先按对方要求处理", "情况紧急，先换渠道核实身份", "稳住情况，继续与对方通话了解信息"];
+    assert.deepEqual(videoEvent.choices.map((choice) => choice.label).sort(), expectedVideoLabels.sort());
+
+    const displayedChoiceIds = run.events.slice(0, 6).map((event) => (
+      event.sceneType === "choice" ? event.id : event.introEvent.id
+    ));
+    displayedChoiceIds.push(videoEvent.introEvent.id);
     assert.equal(
-      new Set([
-        run.events[0].introEvent.id,
-        run.events[1].introEvent.id,
-        run.events[2].introEvent.id,
-        run.events[3].introEvent.id,
-        run.events[4].introEvent.id,
-        run.events[5].id,
-        run.events[6].introEvent.id,
-      ]).size,
+      new Set(displayedChoiceIds).size,
       7,
     );
-    assert.equal(run.events.filter((event) => event.id === "voice-call-scam").length, 1);
-    assert.equal(run.events.filter((event) => event.sceneType === "email").length, 1);
-    assert.equal(run.events.filter((event) => event.id === "sms-phishing").length, 1);
-    assert.equal(run.events.filter((event) => event.id === "wechat-scam").length, 1);
-    assert.equal(run.events.filter((event) => event.id === "video-call-scam").length, 2);
-    for (const videoEvent of [run.events[4], run.events[6]]) {
-      assert.deepEqual(
-        videoEvent.choices.map((choice) => choice.id).sort(),
-        ["video-call-refuse", "video-call-continue", "video-call-transfer"].sort(),
-      );
-      const expectedVideoLabels = videoEvent.videoScenario.choices
-        ? videoEvent.videoScenario.choices.map((choice) => choice.label)
-        : ["画面声音都熟悉，先按对方要求处理", "情况紧急，先换渠道核实身份", "稳住情况，继续与对方通话了解信息"];
-      assert.deepEqual(videoEvent.choices.map((choice) => choice.label).sort(), expectedVideoLabels.sort());
-    }
-
-    for (const index of fixedSceneIndexes) {
-      assert.equal(run.events[index].truthKind, "scam");
-      assert.equal(run.events[index].isGray, false);
-    }
-
-    const choiceEvents = run.events.slice(5, 6);
-    assert.equal(choiceEvents.length, 1);
-    assert.ok(choiceEvents.every((event) => event.sceneType === "choice"));
-    assert.equal(choiceEvents[0].truthKind, "genuine");
 
     for (const event of run.events) {
       const expectedChoiceCount = ["sms", "email"].includes(event.sceneType)
@@ -862,6 +845,13 @@ test("run generation obeys truth, scene-type, gray-event, golden-seed, and loss 
     sampledVoiceScenarioIds.size,
     VOICE_SCENARIO_LIBRARY.filter((scenario) => scenario.enabled !== false).length,
   );
+  assert.equal(sampledVideoScenarioIds.size, VIDEO_SCENARIO_LIBRARY.length);
+  for (const count of Object.values(surpriseSceneCounts)) {
+    assert.ok(count / samples > 0.21 && count / samples < 0.29);
+  }
+  for (const count of Object.values(surpriseDayCounts)) {
+    assert.ok(count / samples > 0.17 && count / samples < 0.23);
+  }
   assert.ok(grayCounts[0] > 0);
   assert.ok(grayCounts[1] > 0);
 
